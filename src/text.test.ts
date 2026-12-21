@@ -1,0 +1,53 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cleanPrize, looksTech, nameKey, parseDevpostDates, perks, pickPlace } from "./text.ts";
+import { citiesFor } from "./cities.ts";
+
+test("devpost dates", () => {
+  assert.deepEqual(parseDevpostDates("Feb 06, 2027"), { start: "2027-02-06T12:00:00.000Z", end: "2027-02-06T12:00:00.000Z" });
+  assert.equal(parseDevpostDates("Dec 18 - 24, 2026")?.end, "2026-12-24T12:00:00.000Z");
+  assert.equal(parseDevpostDates("Jan 25 - Feb 11, 2027")?.start, "2027-01-25T12:00:00.000Z");
+  assert.equal(parseDevpostDates("Dec 28, 2026 - Jan 03, 2027")?.start, "2026-12-28T12:00:00.000Z");
+  assert.equal(parseDevpostDates("Sep 09 - Dec 10, 2027")?.end, "2027-12-10T12:00:00.000Z");
+  assert.equal(parseDevpostDates("whenever"), null);
+});
+
+test("name keys match across sites", () => {
+  assert.equal(nameKey("Hoya Hacks 2027"), nameKey("Hoya Hacks"));
+  assert.equal(nameKey("CruzHacks 2027"), nameKey("Cruzhacks"));
+  assert.equal(nameKey("nwHacks 2027"), nameKey("nwHacks"));
+  assert.notEqual(nameKey("McHacks 14"), nameKey("PolyHacks 2027"));
+});
+
+test("tech filter", () => {
+  assert.ok(looksTech("Degrees of Freedom: Embodied AI Builders Night"));
+  assert.ok(looksTech("Meetup Featuring Paul Klein (Browserbase)", "exe.dev"));
+  assert.ok(!looksTech("NEW YEAR NOODLE HIKE!", "Personal"));
+  assert.ok(!looksTech("Junbi Mountain View Matcha Omakase Experience"));
+});
+
+test("prizes", () => {
+  assert.equal(cleanPrize('$<span data-currency-value>0</span>'), null);
+  assert.equal(cleanPrize('$<span data-currency-value>11,000</span>'), "$11,000");
+});
+
+test("perks", () => {
+  assert.deepEqual(perks("We offer travel reimbursement and the winners get an internship at Amplitude"), ["Travel paid", "Internship prize"]);
+});
+
+test("cities", () => {
+  assert.deepEqual(citiesFor(43.2557, -79.8711), ["toronto"]); // Hamilton (DeltaHacks)
+  assert.deepEqual(citiesFor(37.4275, -122.1697), ["bay"]); // Stanford
+  assert.deepEqual(citiesFor(43.4723, -80.5449), ["waterloo"]);
+  assert.deepEqual(citiesFor(45.4231, -75.6831), ["ottawa"]);
+  assert.deepEqual(citiesFor(13, 80), []);
+});
+
+test("pick the right Hamilton", () => {
+  const towns = [
+    { latitude: 43.25, longitude: -79.85, admin1: "Ontario", country: "Canada", country_code: "CA", population: 569353 },
+    { latitude: 39.4, longitude: -84.56, admin1: "Ohio", country: "United States", country_code: "US", population: 62407 },
+  ];
+  assert.equal(pickPlace(towns, ["Ohio", "US"])?.admin1, "Ohio");
+  assert.equal(pickPlace(towns, [])?.admin1, "Ontario");
+});

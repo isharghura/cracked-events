@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>cracked events</title>
+  <meta name="description" content="Every in-person hackathon and tech event in the cities you'd actually go to.">
+  <meta name="theme-color" content="#0b0b0f">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>cracked<span>events</span></h1>
+    <p class="tag">Every in-person hackathon and tech event in the cities you'd actually go to.</p>
+  </header>
+
+  <section class="controls">
+    <div class="row-head">
+      <h2>Your cities</h2>
+      <button id="clear" class="link" type="button">All cities</button>
+    </div>
+    <div id="cities" class="chips" role="group" aria-label="Cities"></div>
+
+    <div class="seg" role="tablist" aria-label="Kind">
+      <button type="button" data-kind="all" class="on">All</button>
+      <button type="button" data-kind="hackathon">Hackathons</button>
+      <button type="button" data-kind="event">Events</button>
+    </div>
+  </section>
+
+  <main id="list" aria-live="polite">
+    <p class="empty">Loading events…</p>
+  </main>
+
+  <footer>
+    <p id="updated"></p>
+    <p>From <a href="https://www.mlh.com/seasons">MLH</a>, <a href="https://devpost.com/hackathons">Devpost</a>, <a href="https://hackathons.hackclub.com">Hack Club</a> and <a href="https://luma.com/discover">Luma</a>, refreshed every few hours.</p>
+    <p>Missing one? <a href="https://github.com/isharghura/cracked-events/issues/new?title=Add%20event:%20">Tell us</a>.</p>
+  </footer>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>

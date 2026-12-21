@@ -1,0 +1,150 @@
+import { Hono } from "hono";
+import { CITIES, citiesFor } from "./cities";
+import { now, type Bindings, type EventRow } from "./env";
+import { geocode } from "./geo";
+import { devpost, devpostDetails, hackclub, luma, mlh } from "./sources";
+import { nameKey, perks } from "./text";
+
+const app = new Hono<{ Bindings: Bindings }>();
+
+// ---------- Reading
+
+const PRIORITY = ["mlh", "devpost", "hackclub", "luma"];
+const DAY = 86_400_000;
+
+type Out = {
+  id: string; kind: string; name: string; url: string; start: string; end: string; where: string | null;
+  cities: string[]; prize: string | null; people: number | null; host: string | null; image: string | null;
+  perks: string[]; links: { source: string; url: string }[];
+};
+
+app.get("/api/events", async (c) => {
+  const t = Date.now();
+  const { results } = await c.env.DB.prepare(
+    `SELECT * FROM events WHERE ends_at >= ? AND last_seen >= ? AND lat IS NOT NULL ORDER BY starts_at`,
+  )
+    .bind(new Date(t - 6 * 3600_000).toISOString(), new Date(t - 4 * DAY).toISOString())
+    .all<EventRow>();
+
+  const rows = results
+    .map((r) => ({ r, cities: citiesFor(r.lat, r.lng), key: nameKey(r.name) }))
+    .filter((x) => x.cities.length)
+    .sort((a, b) => PRIORITY.indexOf(a.r.source) - PRIORITY.indexOf(b.r.source));
+
+  // The same hackathon listed on several sites: same name, close dates, same city.
+  const out: Out[] = [];
+  const merged: { key: string; start: number; ev: Out }[] = [];
+  for (const { r, cities, key } of rows) {
+    const start = Date.parse(r.starts_at);
+    const twin = merged.find(
+      (m) => m.key === key && key.length > 2 && Math.abs(m.start - start) < 4 * DAY && m.ev.cities.some((x) => cities.includes(x)),
+    );
+    if (twin) {
+      const e = twin.ev;
+      if (!e.links.some((l) => l.source === r.source)) e.links.push({ source: r.source, url: r.url });
+      e.prize ??= r.prize;
+      e.people = Math.max(e.people ?? 0, r.people ?? 0) || null;
+      e.image ??= r.image_url;
+      e.perks = [...new Set([...e.perks, ...perks(r.description)])];
+      continue;
+    }
+    const ev: Out = {
+      id: r.id, kind: r.kind, name: r.name, url: r.url, start: r.starts_at, end: r.ends_at,
+      where: r.address || r.location_text, cities, prize: r.prize, people: r.people, host: r.host,
+      image: r.image_url, perks: perks(r.description), links: [{ source: r.source, url: r.url }],
+    };
+    merged.push({ key, start, ev });
+    out.push(ev);
+  }
+  out.sort((a, b) => a.start.localeCompare(b.start));
+
+  const updated = await c.env.DB.prepare("SELECT MAX(last_seen) AS t FROM events").first<{ t: string | null }>();
+  c.header("Cache-Control", "public, max-age=300");
+  return c.json({
+    cities: CITIES.map(({ id, name, country, tz }) => ({ id, name, country, tz })),
+    updated: updated?.t ?? null,
+    events: out,
+  });
+});
+
+// ---------- Refreshing (called by .github/workflows/refresh.yml)
+// Free Workers get 50 outside fetches per request, so each source is its own call.
+
+app.post("/api/refresh", async (c) => {
+  const auth = c.req.header("Authorization") ?? "";
+  if (!c.env.REFRESH_SECRET || auth !== `Bearer ${c.env.REFRESH_SECRET}`) return c.json({ error: "unauthorized" }, 401);
+  const source = c.req.query("source") ?? "";
+  const db = c.env.DB;
+
+  if (source === "devpost-details") return c.json(await fillDevpostDetails(db));
+  if (source === "geocode") return c.json(await fillCoordinates(db));
+
+  let rows;
+  if (source === "mlh") rows = await mlh();
+  else if (source === "hackclub") rows = await hackclub();
+  else if (source === "devpost") rows = await devpost();
+  else if (source === "luma") rows = await luma(c.req.query("city") ?? "");
+  else return c.json({ error: "unknown source" }, 400);
+
+  const seen = now();
+  const upsert = db.prepare(
+    `INSERT INTO events (id, source, kind, name, url, starts_at, ends_at, location_text, lat, lng, prize, people, host, image_url, last_seen)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       kind = excluded.kind, name = excluded.name, url = excluded.url, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
+       lat = CASE WHEN excluded.lat IS NOT NULL THEN excluded.lat WHEN events.location_text IS excluded.location_text THEN events.lat END,
+       lng = CASE WHEN excluded.lng IS NOT NULL THEN excluded.lng WHEN events.location_text IS excluded.location_text THEN events.lng END,
+       geocode_tried = CASE WHEN excluded.lat IS NOT NULL OR events.location_text IS excluded.location_text THEN events.geocode_tried ELSE 0 END,
+       location_text = excluded.location_text,
+       prize = excluded.prize, people = excluded.people, host = excluded.host, image_url = excluded.image_url, last_seen = excluded.last_seen`,
+  );
+  const stmts = rows.map((r) =>
+    upsert.bind(r.id, r.source, r.kind, r.name, r.url, r.starts_at, r.ends_at, r.location_text, r.lat, r.lng, r.prize, r.people, r.host, r.image_url, seen),
+  );
+  for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+  await db.prepare("DELETE FROM events WHERE ends_at < ?").bind(new Date(Date.now() - 30 * DAY).toISOString()).run();
+  return c.json({ source, saved: rows.length });
+});
+
+async function fillDevpostDetails(db: D1Database) {
+  const { results } = await db
+    .prepare("SELECT id, url FROM events WHERE source = 'devpost' AND details_fetched = 0 AND ends_at >= ? ORDER BY RANDOM() LIMIT 20")
+    .bind(now())
+    .all<{ id: string; url: string }>();
+  let found = 0;
+  for (const r of results) {
+    const d = await devpostDetails(r.url);
+    if (!d) continue; // blocked or down: try again next run
+    if (d.address) found++;
+    await db
+      .prepare(
+        "UPDATE events SET details_fetched = 1, address = ?, description = ?, lat = CASE WHEN ? IS NULL THEN lat END, lng = CASE WHEN ? IS NULL THEN lng END, geocode_tried = CASE WHEN ? IS NULL THEN geocode_tried ELSE 0 END WHERE id = ?",
+      )
+      .bind(d.address, d.description, d.address, d.address, d.address, r.id)
+      .run();
+  }
+  return { source: "devpost-details", checked: results.length, addresses: found };
+}
+
+async function fillCoordinates(db: D1Database) {
+  // Devpost waits for its page's address: its own location field is often just a building name.
+  const { results } = await db
+    .prepare(
+      `SELECT id, source, location_text, address FROM events
+       WHERE lat IS NULL AND geocode_tried = 0 AND ends_at >= ? AND (source != 'devpost' OR details_fetched = 1) LIMIT 40`,
+    )
+    .bind(now())
+    .all<{ id: string; source: string; location_text: string | null; address: string | null }>();
+  let placed = 0;
+  const started = Date.now();
+  for (const r of results) {
+    const q = r.address || (r.source !== "devpost" || r.location_text?.includes(",") ? r.location_text : null);
+    const p = q ? await geocode(db, q) : null;
+    if (p) placed++;
+    if (p !== undefined) await db.prepare("UPDATE events SET geocode_tried = 1, lat = ?, lng = ? WHERE id = ?").bind(p?.lat ?? null, p?.lng ?? null, r.id).run();
+    if (Date.now() - started > 20_000) break; // stay well inside the request time limit
+  }
+  return { source: "geocode", checked: results.length, placed };
+}
+
+export default app;

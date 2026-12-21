@@ -1,0 +1,30 @@
+name: Refresh events
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"
+  workflow_dispatch:
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull every source into the site
+        env:
+          SECRET: ${{ secrets.REFRESH_SECRET }}
+          SITE: https://crackedevents.pages.dev
+        run: |
+          failed=0
+          call() {
+            echo "== $1"
+            curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SECRET" "$SITE/api/refresh?source=$1" || failed=1
+            echo
+          }
+          call mlh
+          call hackclub
+          call devpost
+          for city in bay toronto montreal nyc boston london seattle la austin vancouver chicago; do call "luma&city=$city"; done
+          # Devpost pages give the real address. 20 a call.
+          for i in 1 2 3 4; do call devpost-details; done
+          for i in 1 2 3 4; do call geocode; done
+          exit $failed
