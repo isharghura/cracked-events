@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>cracked events</title>
-  <meta name="description" content="Every in-person hackathon and tech event in the cities you'd actually go to.">
+  <meta name="description" content="Every in-person hackathon and tech event in the places you'd actually go to.">
   <meta name="theme-color" content="#0b0b0f">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
   <link rel="stylesheet" href="/static/style.css">
@@ -12,15 +12,18 @@
 <body>
   <header>
     <h1>cracked<span>events</span></h1>
-    <p class="tag">Every in-person hackathon and tech event in the cities you'd actually go to.</p>
+    <p class="tag">Every in-person hackathon and tech event in the places you'd actually go to.</p>
   </header>
 
   <section class="controls">
-    <div class="row-head">
-      <h2>Your cities</h2>
-      <button id="clear" class="link" type="button">All cities</button>
+    <div class="search">
+      <input id="q" type="search" placeholder="Add a city, state, country or continent" autocomplete="off" enterkeyhint="search" aria-label="Add a place" aria-controls="suggest">
+      <ul id="suggest" class="suggest" hidden></ul>
     </div>
-    <div id="cities" class="chips" role="group" aria-label="Cities"></div>
+    <div class="row-head">
+      <div id="picks" class="chips" role="group" aria-label="Your places"></div>
+      <button id="clear" class="link" type="button" hidden>Clear</button>
+    </div>
 
     <div class="seg" role="tablist" aria-label="Kind">
       <button type="button" data-kind="all" class="on">All</button>

@@ -1,54 +1,221 @@
 const $ = (s) => document.querySelector(s);
 const SOURCES = { mlh: "MLH", devpost: "Devpost", hackclub: "Hack Club", luma: "Luma" };
+const CONTINENTS = { NA: "North America", SA: "South America", EU: "Europe", AS: "Asia", AF: "Africa", OC: "Oceania" };
+const CONTINENT_ALIASES = { NA: ["na"], EU: ["eu"], SA: ["latin america"], OC: ["australia and oceania"] };
+const COUNTRY_ALIASES = { GB: ["uk", "england", "scotland", "wales", "britain", "great britain"], US: ["usa", "us", "america", "united states of america"], AE: ["uae"], NL: ["holland"], KR: ["korea"] };
+const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+const countryName = (code) => {
+  try {
+    return regionNames.of(code);
+  } catch {
+    return code;
+  }
+};
+// Every real ISO country code, for "any country" search. Some names have two codes
+// ("France" is FR and FX): the first, the real one, wins.
+const ALL_COUNTRIES = [];
+const seenNames = new Set();
+for (let a = 65; a <= 90; a++)
+  for (let b = 65; b <= 90; b++) {
+    const code = String.fromCharCode(a, b);
+    const name = countryName(code);
+    if (!name || name === code || seenNames.has(name) || /^(EU|EZ|UN|QO|XA|XB|ZZ)$/.test(code)) continue;
+    seenNames.add(name);
+    ALL_COUNTRIES.push({ code, name });
+  }
+const plain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 const state = {
   cities: [],
   events: [],
-  picked: new Set(JSON.parse(localStorage.getItem("cities") || "[]")),
+  picks: loadPicks() ?? [],
   kind: localStorage.getItem("kind") || "all",
 };
 
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function loadPicks() {
+  try {
+    const p = JSON.parse(localStorage.getItem("picks") || "null");
+    if (Array.isArray(p)) return p;
+  } catch {}
+  return null;
+}
+const firstVisit = localStorage.getItem("picks") == null;
 
 function save() {
-  localStorage.setItem("cities", JSON.stringify([...state.picked]));
+  localStorage.setItem("picks", JSON.stringify(state.picks));
   localStorage.setItem("kind", state.kind);
 }
 
-function visible() {
-  return state.events.filter(
-    (e) => (state.kind === "all" || e.kind === state.kind) && (!state.picked.size || e.cities.some((c) => state.picked.has(c))),
-  );
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+function km(aLat, aLng, bLat, bLng) {
+  const r = Math.PI / 180;
+  const h = Math.sin(((bLat - aLat) * r) / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(((bLng - aLng) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
 }
 
-function renderChips() {
-  const counts = {};
-  for (const e of state.events) if (state.kind === "all" || e.kind === state.kind) for (const c of e.cities) counts[c] = (counts[c] || 0) + 1;
-  $("#cities").innerHTML = state.cities
-    .map(
-      (c) => `<button type="button" class="chip${state.picked.has(c.id) ? " on" : ""}" data-city="${c.id}" aria-pressed="${state.picked.has(c.id)}">${esc(c.name)}<span class="n">${counts[c.id] || 0}</span></button>`,
-    )
-    .join("");
-  $("#clear").hidden = !state.picked.size;
-  document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
+// ---------- Places you can pick:
+// { t: "near", name, lat, lng, km } | { t: "region", name, country } | { t: "country", code } | { t: "continent", code }
+
+const keyOf = (p) => `${p.t}:${p.t === "near" ? `${p.lat.toFixed(2)},${p.lng.toFixed(2)}` : p.t === "region" ? `${p.name}|${p.country}` : p.code}`;
+
+function labelOf(p) {
+  if (p.t === "near" || p.t === "region") return p.name;
+  if (p.t === "country") return countryName(p.code);
+  return CONTINENTS[p.code];
+}
+
+function matches(e, p) {
+  if (p.t === "near") return km(e.lat, e.lng, p.lat, p.lng) <= p.km;
+  if (p.t === "region") return e.country === p.country && (e.region || "").toLowerCase() === p.name.toLowerCase();
+  if (p.t === "country") return e.country === p.code;
+  return e.continent === p.code;
+}
+
+const ofKind = (e) => state.kind === "all" || e.kind === state.kind;
+const count = (p) => state.events.filter((e) => ofKind(e) && matches(e, p)).length;
+
+function visible() {
+  return state.events.filter((e) => ofKind(e) && (!state.picks.length || state.picks.some((p) => matches(e, p))));
+}
+
+function addPick(p) {
+  if (!state.picks.some((x) => keyOf(x) === keyOf(p))) state.picks.push(p);
+  save();
+  closeSearch();
+  render();
+}
+
+// ---------- Search
+
+let searchSeq = 0;
+let remote = []; // Open-Meteo places for the current query
+
+const cityPick = (c) => ({ t: "near", name: c.name, lat: c.lat, lng: c.lng, km: c.km });
+
+function localSuggestions(q) {
+  const out = [];
+  const has = (s) => s.toLowerCase().includes(q);
+  const starts = (s) => s.toLowerCase().startsWith(q);
+  for (const [code, name] of Object.entries(CONTINENTS))
+    if (starts(name) || (CONTINENT_ALIASES[code] || []).includes(q)) out.push({ pick: { t: "continent", code }, sub: "Continent" });
+  for (const c of ALL_COUNTRIES)
+    if (starts(c.name) || (q.length >= 2 && (COUNTRY_ALIASES[c.code] || []).includes(q)) || (q.length === 2 && c.code.toLowerCase() === q))
+      out.push({ pick: { t: "country", code: c.code }, sub: "Country" });
+  const regions = new Map();
+  for (const e of state.events) if (e.region && e.country && has(e.region)) regions.set(`${e.region}|${e.country}`, { t: "region", name: e.region, country: e.country });
+  for (const r of regions.values()) out.push({ pick: r, sub: `State or province, ${countryName(r.country)}` });
+  for (const c of state.cities) if (has(c.name)) out.push({ pick: cityPick(c), sub: `City, ${countryName(c.country)}` });
+  return out;
+}
+
+function remoteSuggestions(q) {
+  // Open-Meteo also matches on other fields ("fran" finds Columbus, in Franklin County): keep name matches.
+  const words = (r) => plain(r.name).split(/[\s-]+/);
+  return remote
+    .filter((r) => plain(r.name).startsWith(plain(q)) || words(r).some((w) => w.startsWith(plain(q))))
+    .filter((r) => !state.cities.some((c) => km(c.lat, c.lng, r.latitude, r.longitude) < 25))
+    .map((r) => {
+      const where = [r.admin1, r.country].filter(Boolean).join(", ");
+      if (r.feature_code === "PCLI" && r.country_code) return { pick: { t: "country", code: r.country_code }, sub: "Country" };
+      if (r.feature_code === "ADM1" && r.country_code) return { pick: { t: "region", name: r.name, country: r.country_code }, sub: `State or province, ${r.country}` };
+      return { pick: { t: "near", name: r.name, lat: r.latitude, lng: r.longitude, km: 50 }, sub: where ? `City, ${where}` : "City" };
+    });
+}
+
+function renderSuggestions() {
+  const q = $("#q").value.trim().toLowerCase();
+  const picked = new Set(state.picks.map(keyOf));
+  let items;
+  let title = "";
+  if (!q) {
+    title = "Popular";
+    items = state.cities.map((c) => ({ pick: cityPick(c), sub: countryName(c.country) }));
+    items.sort((a, b) => count(b.pick) - count(a.pick));
+  } else {
+    items = [...localSuggestions(q), ...remoteSuggestions(q)];
+  }
+  const seen = new Set();
+  items = items.filter((s) => !picked.has(keyOf(s.pick)) && !seen.has(keyOf(s.pick)) && seen.add(keyOf(s.pick))).slice(0, 10);
+  $("#suggest").hidden = false;
+  $("#suggest").innerHTML =
+    (title ? `<li class="s-title">${title}</li>` : "") +
+    (items.length
+      ? items
+          .map((s, i) => {
+            const n = count(s.pick);
+            return `<li><button type="button" data-i="${i}"><span><b>${esc(labelOf(s.pick))}</b><small>${esc(s.sub)}</small></span><span class="n">${n} ${n === 1 ? "event" : "events"}</span></button></li>`;
+          })
+          .join("")
+      : `<li class="s-title">${q.length < 2 ? "Keep typing…" : "Looking…"}</li>`);
+  $("#suggest").onclick = (ev) => {
+    const b = ev.target.closest("[data-i]");
+    if (b) addPick(items[Number(b.dataset.i)].pick);
+  };
+}
+
+let timer;
+function onType() {
+  remote = [];
+  renderSuggestions();
+  clearTimeout(timer);
+  const q = $("#q").value.trim();
+  if (q.length < 2) return;
+  timer = setTimeout(async () => {
+    const seq = ++searchSeq;
+    try {
+      const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en`);
+      const d = await res.json();
+      if (seq !== searchSeq) return;
+      remote = d.results || [];
+      renderSuggestions();
+      if (!remote.length && !$("#suggest button")) $("#suggest").innerHTML = `<li class="s-title">No places found</li>`;
+    } catch {
+      // offline or blocked: local suggestions still work
+    }
+  }, 250);
+}
+
+function closeSearch() {
+  $("#q").value = "";
+  remote = [];
+  $("#suggest").hidden = true;
+  $("#q").blur();
+}
+
+// ---------- Cards
+
+function tzFor(e) {
+  if (e.tz) return e.tz;
+  const near = state.cities.find((c) => km(e.lat, e.lng, c.lat, c.lng) < 400);
+  if (near) return near.tz;
+  const off = Math.round(e.lng / 15); // rough, no daylight saving: only used for the date
+  return off === 0 ? "UTC" : `Etc/GMT${off > 0 ? "-" : "+"}${Math.abs(off)}`;
 }
 
 function fmt(iso, tz, opts) {
   return new Intl.DateTimeFormat("en", { timeZone: tz, ...opts }).format(new Date(iso));
 }
 
+function placeLine(e) {
+  let place = (e.where || "").replace(/,\s*(CA|US|USA|GB|UK)\s*$/i, "").replace(/\s+,/g, ",").replace(/[.\s]+$/, "");
+  if (e.region && ["US", "CA"].includes(e.country)) place = place.replace(/,\s*[A-Z]{2}$/, `, ${e.region}`); // "Austin, TX"
+  const low = place.toLowerCase();
+  const cn = e.country ? countryName(e.country) : "";
+  // "Healey Family Student Center" gets its state; "Paris, France" is already clear.
+  const hasCountry = cn && (low.includes(cn.toLowerCase()) || (e.country === "GB" && /united kingdom|england|\buk\b/.test(low)));
+  if (e.region && !hasCountry && !low.includes(e.region.toLowerCase())) place += place ? `, ${e.region}` : e.region;
+  if (cn && !hasCountry && !["US", "CA"].includes(e.country)) place += place ? `, ${cn}` : cn;
+  return place;
+}
+
 function card(e) {
-  const city = state.cities.find((c) => c.id === e.cities[0]);
-  const tz = city?.tz;
+  const tz = tzFor(e);
+  const timed = e.tz && e.links[0].source !== "devpost";
   const sameDay = fmt(e.start, tz, { dateStyle: "medium" }) === fmt(e.end, tz, { dateStyle: "medium" });
   const when = sameDay
-    ? fmt(e.start, tz, { weekday: "short" }) + (e.links[0].source !== "devpost" ? ", " + fmt(e.start, tz, { hour: "numeric", minute: "2-digit" }) : "")
+    ? fmt(e.start, tz, { weekday: "short" }) + (timed ? ", " + fmt(e.start, tz, { hour: "numeric", minute: "2-digit" }) : "")
     : `${fmt(e.start, tz, { weekday: "short" })} to ${fmt(e.end, tz, { weekday: "short", month: "short", day: "numeric" })}`;
-  const cityNames = e.cities.map((id) => state.cities.find((c) => c.id === id)?.name).join(", ");
-  // "Hamilton, Ontario, CA" reads as "Hamilton, Ontario · near Toronto"
-  const place = (e.where || "").replace(/,\s*(CA|US|USA|GB|UK)$/i, "").replace(/\s+,/g, ",");
-  const town = (city?.name || "").split(" ")[0].toLowerCase();
-  const where = !place ? cityNames : place.toLowerCase().includes(town) ? place : `${place} · near ${cityNames}`;
   const badges = [
     `<span class="badge ${e.kind}">${e.kind === "hackathon" ? "Hackathon" : "Event"}</span>`,
     e.prize ? `<span class="badge prize">${esc(e.prize)} in prizes</span>` : "",
@@ -61,24 +228,35 @@ function card(e) {
     <div class="date"><small>${fmt(e.start, tz, { month: "short" })}</small><b>${fmt(e.start, tz, { day: "numeric" })}</b></div>
     <div class="body">
       <p class="name"><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a></p>
-      <p class="meta">${esc(when)} · ${esc(where)} · ${SOURCES[e.links[0].source]}</p>
+      <p class="meta">${esc(when)} · ${esc(placeLine(e))} · ${SOURCES[e.links[0].source]}</p>
       <div class="badges">${badges}</div>
       ${also}
     </div>
   </article>`;
 }
 
+// ---------- Rendering
+
+function renderPicks() {
+  $("#picks").innerHTML = state.picks.length
+    ? state.picks
+        .map((p, i) => `<button type="button" class="chip on" data-i="${i}" aria-label="Remove ${esc(labelOf(p))}">${esc(labelOf(p))}<span class="n">${count(p)}</span><span class="x" aria-hidden="true">×</span></button>`)
+        .join("")
+    : `<p class="hint">Showing everywhere. Add the places you'd go to.</p>`;
+  $("#clear").hidden = !state.picks.length;
+  document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
+}
+
 function renderList() {
   const list = visible();
   if (!list.length) {
-    $("#list").innerHTML = `<p class="empty">Nothing coming up here yet. Try more cities.</p>`;
+    $("#list").innerHTML = `<p class="empty">Nothing coming up there yet. Try a bigger area, like the state or country.</p>`;
     return;
   }
   let month = "";
   const html = [];
   for (const e of list) {
-    const tz = state.cities.find((c) => c.id === e.cities[0])?.tz;
-    const m = fmt(e.start, tz, { month: "long", year: "numeric" });
+    const m = fmt(e.start, tzFor(e), { month: "long", year: "numeric" });
     if (m !== month) html.push(`<h3 class="month">${m}</h3>`), (month = m);
     html.push(card(e));
   }
@@ -86,21 +264,20 @@ function renderList() {
 }
 
 function render() {
-  renderChips();
+  renderPicks();
   renderList();
 }
 
-$("#cities").addEventListener("click", (ev) => {
-  const b = ev.target.closest("[data-city]");
+$("#picks").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-i]");
   if (!b) return;
-  const id = b.dataset.city;
-  state.picked.has(id) ? state.picked.delete(id) : state.picked.add(id);
+  state.picks.splice(Number(b.dataset.i), 1);
   save();
   render();
 });
 
 $("#clear").addEventListener("click", () => {
-  state.picked.clear();
+  state.picks = [];
   save();
   render();
 });
@@ -113,15 +290,30 @@ document.querySelector(".seg").addEventListener("click", (ev) => {
   render();
 });
 
+$("#q").addEventListener("input", onType);
+$("#q").addEventListener("focus", renderSuggestions);
+$("#q").addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") closeSearch();
+  if (ev.key === "Enter") $("#suggest button")?.click();
+});
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".search")) $("#suggest").hidden = true;
+});
+
 try {
   const res = await fetch("/api/events");
   const d = await res.json();
   state.cities = d.cities;
   state.events = d.events;
-  for (const id of state.picked) if (!d.cities.some((c) => c.id === id)) state.picked.delete(id);
+  if (firstVisit) {
+    // Earlier versions saved a list of city ids.
+    const old = JSON.parse(localStorage.getItem("cities") || "[]");
+    state.picks = d.cities.filter((c) => old.includes(c.id)).map(cityPick);
+    save();
+  }
   if (d.updated) {
     const mins = Math.round((Date.now() - Date.parse(d.updated)) / 60000);
-    $("#updated").textContent = `Updated ${mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago.`;
+    $("#updated").textContent = `${d.events.length} upcoming events. Updated ${mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago.`;
   }
   render();
 } catch {
