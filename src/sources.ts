@@ -7,7 +7,7 @@ import { cleanPrize, fullRegion, looksHackathon, looksTech, parseDevpostDates, s
 
 type Row = Omit<EventRow, "city"> & { city?: string | null };
 
-const base = { lat: null, lng: null, region: null, country: null, tz: null, prize: null, people: null, host: null, image_url: null, description: null, location_text: null };
+const base = { lat: null, lng: null, region: null, country: null, tz: null, prize: null, people: null, host: null, image_url: null, host_image: null, banner_url: null, description: null, location_text: null };
 
 async function json<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { ...UA, Accept: "application/json" } });
@@ -18,7 +18,7 @@ async function json<T>(url: string): Promise<T> {
 // ---- MLH: the season page embeds its data as an Inertia JSON blob, 24 events a page.
 type MlhEvent = {
   id: string; slug: string; name: string; startsAt: string; endsAt: string; location: string;
-  formatType: string; websiteUrl: string | null; logoUrl: string | null;
+  formatType: string; websiteUrl: string | null; logoUrl: string | null; backgroundUrl: string | null;
   venueAddress: { city?: string; state?: string; country?: string } | null;
 };
 
@@ -50,6 +50,7 @@ export async function mlh(): Promise<Row[]> {
         region: fullRegion(v.state, v.country),
         country: v.country?.toUpperCase() || null,
         image_url: e.logoUrl,
+        banner_url: e.backgroundUrl,
         host: "MLH",
       });
     }
@@ -148,7 +149,7 @@ export function parseDevpostPage(html: string): { address: string | null; descri
 // Luma rate-limits Cloudflare, so scripts/collect.mjs fetches the listing and posts its entries here.
 export type LumaEntry = {
   api_id: string; guest_count: number;
-  calendar: { name: string | null } | null;
+  calendar: { name: string | null; avatar_url?: string | null } | null;
   hosts: { name: string }[] | null;
   event: {
     name: string; url: string; start_at: string; end_at: string; location_type: string; cover_url: string | null; timezone?: string;
@@ -164,7 +165,8 @@ export function parseLuma(cityId: string, entries: LumaEntry[]): Row[] {
   for (const x of entries) {
     const e = x.event;
     if (!e?.name || !e.start_at || e.location_type !== "offline" || !looksTech(e.name, x.calendar?.name)) continue;
-    const host = x.calendar?.name && x.calendar.name !== "Personal" ? x.calendar.name : x.hosts?.[0]?.name ?? null;
+    const org = x.calendar?.name && x.calendar.name !== "Personal" ? x.calendar : null; // a real organizer, not someone's own page
+    const host = org?.name ?? x.hosts?.[0]?.name ?? null;
     rows.push({
       ...base,
       id: `luma:${x.api_id}`,
@@ -183,6 +185,7 @@ export function parseLuma(cityId: string, entries: LumaEntry[]): Row[] {
       people: x.guest_count || null,
       host,
       image_url: e.cover_url,
+      host_image: org?.avatar_url || null,
     });
   }
   return rows;

@@ -12,6 +12,7 @@ The best hackathons and events (the ones where you meet cracked people, win an i
 - City search uses [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) from the browser; country names come from the browser itself.
 - Hackathons come from [MLH](https://www.mlh.com/seasons), [Devpost](https://devpost.com/hackathons) (in person only) and [Hack Club](https://hackathons.hackclub.com). Tech events come from [Luma](https://luma.com/discover) city listings (about 50 cities in North America, Europe, Asia and Australia, in `src/cities.ts`), filtered to tech. Places without a Luma listing (Ottawa, Waterloo) get hackathons but few other events.
 - The same hackathon on two sites shows once, with links to both.
+- Each card shows the event's logo or cover (MLH, Devpost and Hack Club logos, Luma covers resized by Luma's image CDN, with the organizer's logo as a badge), or the event's initials when there's none.
 - Each event gets coordinates, its state or province, country and time zone. Places are looked up with [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) (and [Nominatim](https://nominatim.org) for venue names, skipping names that match places far apart), cached so each place is looked up once.
 
 ## Stack

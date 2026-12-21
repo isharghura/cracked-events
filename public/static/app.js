@@ -209,27 +209,63 @@ function placeLine(e) {
   return place;
 }
 
-function card(e) {
+// Luma's image CDN resizes on the fly; a 64px tile doesn't need a 1000px cover.
+function sized(url, px) {
+  if (!url) return null;
+  const m = url.match(/^https:\/\/images\.lumacdn\.com\/(?!cdn-cgi\/)(.+)$/);
+  return m ? `https://images.lumacdn.com/cdn-cgi/image/format=auto,fit=cover,dpr=2,quality=75,width=${px},height=${px}/${m[1]}` : url;
+}
+
+function initials(name) {
+  const words = name.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w && !/^(the|a|an|of|and|x|by|at|in|on|for)$/i.test(w));
+  return ((words[0]?.[0] ?? "") + (words[1]?.[0] ?? "")).toUpperCase() || "?";
+}
+
+function initialsTile(name) {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return `<div class="initials" style="background:hsl(${h} 32% 42%)" aria-hidden="true">${esc(initials(name))}</div>`;
+}
+
+function thumb(e) {
+  // Hackathon logos (MLH, Devpost, Hack Club) sit on white so transparent logos stay readable; Luma covers fill the tile.
+  const isLogo = e.links[0].source !== "luma";
+  const img = e.image
+    ? `<img class="cover${isLogo ? " logo" : ""}" src="${esc(sized(e.image, 64))}" alt="" width="64" height="64" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-name="${esc(e.name)}">`
+    : initialsTile(e.name);
+  const org = e.hostImage
+    ? `<img class="org" src="${esc(sized(e.hostImage, 26))}" alt="" width="26" height="26" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+    : "";
+  return `<div class="thumb">${img}${org}</div>`;
+}
+
+function whenLine(e) {
   const tz = tzFor(e);
   const timed = e.tz && e.links[0].source !== "devpost";
-  const sameDay = fmt(e.start, tz, { dateStyle: "medium" }) === fmt(e.end, tz, { dateStyle: "medium" });
-  const when = sameDay
-    ? fmt(e.start, tz, { weekday: "short" }) + (timed ? ", " + fmt(e.start, tz, { hour: "numeric", minute: "2-digit" }) : "")
-    : `${fmt(e.start, tz, { weekday: "short" })} to ${fmt(e.end, tz, { weekday: "short", month: "short", day: "numeric" })}`;
-  const badges = [
-    `<span class="badge ${e.kind}">${e.kind === "hackathon" ? "Hackathon" : "Event"}</span>`,
-    e.prize ? `<span class="badge prize">${esc(e.prize)} in prizes</span>` : "",
-    ...e.perks.map((p) => `<span class="badge perk">${esc(p)}</span>`),
-    e.people ? `<span class="badge">${e.people.toLocaleString()} ${e.links[0].source === "luma" ? "going" : "registered"}</span>` : "",
-    e.host && e.host !== "MLH" ? `<span class="badge">by ${esc(e.host)}</span>` : "",
-  ].join("");
+  const day = (iso) => fmt(iso, tz, { weekday: "short", month: "short", day: "numeric" });
+  if (day(e.start) === day(e.end)) return day(e.start) + (timed ? `, ${fmt(e.start, tz, { hour: "numeric", minute: "2-digit" })}` : "");
+  return `${day(e.start)} to ${day(e.end)}`;
+}
+
+function card(e) {
+  const hack = e.kind === "hackathon";
+  const extras = [
+    hack ? `<span class="kind">Hackathon</span>` : "",
+    e.prize ? `<span>${esc(e.prize)} in prizes</span>` : "",
+    ...e.perks.map((p) => `<span>${esc(p)}</span>`),
+    e.people ? `<span>${e.people.toLocaleString()} ${e.links[0].source === "luma" ? "going" : "registered"}</span>` : "",
+    e.host && e.host !== "MLH" ? `<span>by ${esc(e.host)}</span>` : "",
+  ].filter(Boolean);
+  // a dot between plain-text details, none after the tag
+  const extraHtml = extras.map((x, i) => (i > 0 && !extras[i - 1].includes('class="kind"') ? `<span aria-hidden="true">·</span>${x}` : x)).join("");
   const also = e.links.length > 1 ? `<div class="sources">Also on ${e.links.slice(1).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${SOURCES[l.source]}</a>`).join(", ")}</div>` : "";
-  return `<article class="card">
-    <div class="date"><small>${fmt(e.start, tz, { month: "short" })}</small><b>${fmt(e.start, tz, { day: "numeric" })}</b></div>
+  return `<article class="card ${hack ? "hackathon" : "event"}">
+    ${thumb(e)}
     <div class="body">
       <p class="name"><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a></p>
-      <p class="meta">${esc(when)} · ${esc(placeLine(e))} · ${SOURCES[e.links[0].source]}</p>
-      <div class="badges">${badges}</div>
+      <p class="meta">${esc(whenLine(e))}</p>
+      <p class="meta">${esc(placeLine(e))} · ${SOURCES[e.links[0].source]}</p>
+      ${extraHtml ? `<p class="extra">${extraHtml}</p>` : ""}
       ${also}
     </div>
   </article>`;
@@ -289,6 +325,18 @@ document.querySelector(".seg").addEventListener("click", (ev) => {
   save();
   render();
 });
+
+// Image errors don't bubble, so listen while they're captured.
+document.addEventListener(
+  "error",
+  (ev) => {
+    const img = ev.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (img.classList.contains("cover")) img.outerHTML = initialsTile(img.dataset.name || "");
+    else if (img.classList.contains("org")) img.remove();
+  },
+  true,
+);
 
 $("#q").addEventListener("input", onType);
 $("#q").addEventListener("focus", renderSuggestions);
