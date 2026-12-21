@@ -3,7 +3,7 @@ import { CITIES, citiesFor } from "./cities";
 import { now, type Bindings, type EventRow } from "./env";
 import { geocode } from "./geo";
 import { devpost, hackclub, mlh, parseDevpostPage, parseLuma, type LumaEntry } from "./sources";
-import { nameKey, perks } from "./text";
+import { nameKey, perks, venueQueries } from "./text";
 
 const app = new Hono<{ Bindings: Bindings }>();
 
@@ -152,19 +152,24 @@ async function save(db: D1Database, rows: Awaited<ReturnType<typeof mlh>>) {
 }
 
 async function fillCoordinates(db: D1Database) {
-  // Devpost waits for its page's address: its own location field is often just a building name.
   const { results } = await db
-    .prepare(
-      `SELECT id, source, location_text, address FROM events
-       WHERE lat IS NULL AND geocode_tried = 0 AND ends_at >= ? AND (source != 'devpost' OR details_fetched = 1) LIMIT 40`,
-    )
+    .prepare(`SELECT id, name, source, location_text, address FROM events WHERE lat IS NULL AND geocode_tried = 0 AND ends_at >= ? LIMIT 40`)
     .bind(now())
-    .all<{ id: string; source: string; location_text: string | null; address: string | null }>();
+    .all<{ id: string; name: string; source: string; location_text: string | null; address: string | null }>();
   let placed = 0;
   const started = Date.now();
   for (const r of results) {
-    const q = r.address || (r.source !== "devpost" || r.location_text?.includes(",") ? r.location_text : null);
-    const p = q ? await geocode(db, q) : null;
+    // Devpost's location is often a venue, not a city: see venueQueries.
+    let p: { lat: number; lng: number } | null | undefined = null;
+    for (const q of r.address ? [r.address] : venueQueries(r.location_text)) {
+      p = await geocode(db, q);
+      if (p !== null) break; // found, or the services are down
+    }
+    // "Agentic Payments Hackathon Toronto 2.0" at "Highline Beta Hub"
+    if (p === null) {
+      const named = CITIES.find((x) => new RegExp(`\\b${x.name.split(" ")[0]}\\b`, "i").test(r.name));
+      if (named) p = { lat: named.lat, lng: named.lng };
+    }
     if (p) placed++;
     if (p !== undefined) await db.prepare("UPDATE events SET geocode_tried = 1, lat = ?, lng = ? WHERE id = ?").bind(p?.lat ?? null, p?.lng ?? null, r.id).run();
     if (Date.now() - started > 20_000) break; // stay well inside the request time limit
