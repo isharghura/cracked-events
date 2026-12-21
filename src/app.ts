@@ -15,7 +15,7 @@ const DAY = 86_400_000;
 type Out = {
   id: string; kind: string; name: string; url: string; start: string; end: string; where: string | null;
   lat: number; lng: number; region: string | null; country: string | null; continent: string | null; tz: string | null;
-  prize: string | null; people: number | null; host: string | null; image: string | null; hostImage: string | null; banner: string | null;
+  prize: string | null; people: number | null; host: string | null; image: string | null; hostImage: string | null; banner: string | null; firstSeen: string | null;
   perks: string[]; links: { source: string; url: string }[];
 };
 
@@ -46,6 +46,7 @@ app.get("/api/events", async (c) => {
       e.people = Math.max(e.people ?? 0, r.people ?? 0) || null;
       e.image ??= r.image_url;
       e.hostImage ??= r.host_image;
+      if (r.first_seen && (!e.firstSeen || r.first_seen < e.firstSeen)) e.firstSeen = r.first_seen;
       e.banner ??= r.banner_url;
       e.region ??= r.region;
       e.tz ??= r.tz;
@@ -58,7 +59,7 @@ app.get("/api/events", async (c) => {
       lat: Math.round(r.lat * 1e4) / 1e4, lng: Math.round(r.lng * 1e4) / 1e4,
       region: r.region, country: r.country, continent: continentOf(r.country), tz: r.tz,
       prize: r.prize, people: r.people, host: r.host,
-      image: r.image_url, hostImage: r.host_image, banner: r.banner_url, perks: perks(r.description), links: [{ source: r.source, url: r.url }],
+      image: r.image_url, hostImage: r.host_image, banner: r.banner_url, firstSeen: r.first_seen ?? null, perks: perks(r.description), links: [{ source: r.source, url: r.url }],
     };
     merged.push({ key, start, ev });
     out.push(ev);
@@ -140,8 +141,8 @@ app.post("/api/ingest", async (c) => {
 async function save(db: D1Database, rows: Awaited<ReturnType<typeof mlh>>) {
   const seen = now();
   const upsert = db.prepare(
-    `INSERT INTO events (id, source, kind, name, url, starts_at, ends_at, location_text, lat, lng, region, country, tz, prize, people, host, image_url, host_image, banner_url, last_seen)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO events (id, source, kind, name, url, starts_at, ends_at, location_text, lat, lng, region, country, tz, prize, people, host, image_url, host_image, banner_url, last_seen, first_seen)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET
        kind = excluded.kind, name = excluded.name, url = excluded.url, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
        lat = CASE WHEN excluded.lat IS NOT NULL THEN excluded.lat WHEN events.location_text IS excluded.location_text THEN events.lat END,
@@ -158,7 +159,7 @@ async function save(db: D1Database, rows: Awaited<ReturnType<typeof mlh>>) {
   const stmts = rows.map((r) =>
     upsert.bind(
       r.id, r.source, r.kind, r.name, r.url, r.starts_at, r.ends_at, r.location_text, r.lat, r.lng,
-      r.region, r.country, r.tz, r.prize, r.people, r.host, r.image_url, r.host_image, r.banner_url, seen,
+      r.region, r.country, r.tz, r.prize, r.people, r.host, r.image_url, r.host_image, r.banner_url, seen, seen,
     ),
   );
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));

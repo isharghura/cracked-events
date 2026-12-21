@@ -127,10 +127,11 @@ h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
 .hint { color: var(--dim); font-size: 14px; margin: 6px 0; }
 .link { background: none; border: 0; color: var(--accent); font: inherit; font-size: 14px; padding: 8px 0 8px 8px; cursor: pointer; }
 
-.seg { display: flex; margin-top: 10px; border-bottom: 1px solid var(--line); }
+.seg { display: flex; margin-top: 10px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+#starred-n { color: var(--dim); font-weight: 400; margin-left: 2px; }
 .seg button {
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   border-bottom: 2px solid transparent;
   margin-bottom: -1px;
@@ -200,6 +201,48 @@ h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
 .kind { font-size: 12px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--text); }
 .sources { font-size: 13px; color: var(--dim); margin-top: 6px; }
 .sources a { position: relative; z-index: 1; }
+
+.new { font-size: 11px; font-weight: 700; color: var(--accent); margin-right: 6px; vertical-align: 1px; }
+
+.actions { display: flex; gap: 4px; margin: 6px 0 -6px -8px; }
+.actions button {
+  position: relative;
+  z-index: 1; /* above the link that covers the card */
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.actions button:hover { background: var(--soft); color: var(--text); }
+.actions button[aria-pressed="true"] { color: #b45309; }
+@media (prefers-color-scheme: dark) { .actions button[aria-pressed="true"] { color: #fbbf24; } }
+
+.hidden-note { color: var(--dim); font-size: 14px; text-align: center; }
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 16px;
+  border-radius: 10px;
+  background: var(--on);
+  color: var(--on-text);
+  font-size: 15px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+.toast .link { color: inherit; font-weight: 700; text-decoration: underline; padding: 8px; }
 
 .empty { color: var(--dim); text-align: center; padding: 48px 0; }
 
