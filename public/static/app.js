@@ -436,6 +436,29 @@ function card(e) {
 
 // ---------- Rendering
 
+// When your places are quiet (Ottawa often has one or two events), offer the nearest busy cities.
+const QUIET = 10;
+function nearbySuggestions() {
+  const near = state.picks.filter((p) => p.t === "near");
+  if (!near.length || visible().length >= QUIET) return [];
+  const taken = (c) => state.picks.some((p) => p.t === "near" && km(p.lat, p.lng, c.lat, c.lng) < 30);
+  return state.cities
+    .filter((c) => !taken(c))
+    .map((c) => ({ c, d: Math.min(...near.map((p) => km(p.lat, p.lng, c.lat, c.lng))), n: count(cityPick(c)) }))
+    .filter((x) => x.d <= 700 && x.n >= 3)
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 3);
+}
+
+function renderMore() {
+  const more = nearbySuggestions();
+  $("#more").hidden = !more.length;
+  $("#more").innerHTML = more.length
+    ? `Not much here yet. Add a city nearby: ` +
+      more.map(({ c, n }) => `<button type="button" class="chip" data-city="${esc(c.id)}">${esc(c.name)}<span class="n">${n}</span></button>`).join("")
+    : "";
+}
+
 function renderPicks() {
   $("#picks").innerHTML = state.picks.length
     ? state.picks
@@ -444,6 +467,7 @@ function renderPicks() {
     : `<p class="hint">Showing everywhere. <button type="button" class="link" data-exact>Show what's near me</button></p>`;
   $("#clear").hidden = !state.picks.length;
   $("#share").hidden = !state.picks.length;
+  renderMore();
   const feed = `${SITE.replace(/^https?:/, "webcal:")}/api/calendar.ics?${placesQuery(state.picks, state.kind)}`;
   $("#feed").innerHTML =
     `Get ${state.picks.length ? "these places" : "everything"} in your calendar, kept up to date: ` +
@@ -571,6 +595,14 @@ document.addEventListener("click", (ev) => {
 });
 
 $("#share").addEventListener("click", share);
+$("#more").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-city]");
+  const c = b && state.cities.find((x) => x.id === b.dataset.city);
+  if (!c) return;
+  state.picks.push(cityPick(c));
+  save();
+  render();
+});
 document.addEventListener("click", async (ev) => {
   const b = ev.target.closest("#copy-feed");
   if (!b) return;
