@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { CITIES, citiesFor } from "./cities";
 import { now, type Bindings, type EventRow } from "./env";
 import { geocode } from "./geo";
-import { devpost, devpostDetails, hackclub, luma, mlh } from "./sources";
+import { devpost, hackclub, mlh, parseDevpostPage, parseLuma, type LumaEntry } from "./sources";
 import { nameKey, perks } from "./text";
 
 const app = new Hono<{ Bindings: Bindings }>();
@@ -70,26 +70,67 @@ app.get("/api/events", async (c) => {
 // ---------- Refreshing (called by .github/workflows/refresh.yml)
 // Free Workers get 50 outside fetches per request, so each source is its own call.
 
+// Everything below needs the shared secret.
+for (const path of ["/api/refresh", "/api/pending", "/api/ingest"]) {
+  app.use(path, async (c, next) => {
+    const auth = c.req.header("Authorization") ?? "";
+    if (!c.env.REFRESH_SECRET || auth !== `Bearer ${c.env.REFRESH_SECRET}`) return c.json({ error: "unauthorized" }, 401);
+    await next();
+  });
+}
+
+// Sources Cloudflare can fetch itself.
 app.post("/api/refresh", async (c) => {
-  const auth = c.req.header("Authorization") ?? "";
-  if (!c.env.REFRESH_SECRET || auth !== `Bearer ${c.env.REFRESH_SECRET}`) return c.json({ error: "unauthorized" }, 401);
   const source = c.req.query("source") ?? "";
-  const db = c.env.DB;
-
-  if (source === "devpost-details") return c.json(await fillDevpostDetails(db));
-  if (source === "geocode") return c.json(await fillCoordinates(db));
-
+  if (source === "geocode") return c.json(await fillCoordinates(c.env.DB));
   let rows;
   try {
     if (source === "mlh") rows = await mlh();
     else if (source === "hackclub") rows = await hackclub();
     else if (source === "devpost") rows = await devpost();
-    else if (source === "luma") rows = await luma(c.req.query("city") ?? "");
     else return c.json({ error: "unknown source" }, 400);
   } catch (e) {
     return c.json({ source, error: String(e) }, 502);
   }
+  return c.json({ source, saved: await save(c.env.DB, rows) });
+});
 
+// What scripts/collect.mjs should fetch for us: Luma city listings and Devpost pages without an address yet.
+app.get("/api/pending", async (c) => {
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, url FROM events WHERE source = 'devpost' AND details_fetched = 0 AND ends_at >= ? LIMIT 80",
+  )
+    .bind(now())
+    .all<{ id: string; url: string }>();
+  return c.json({ luma: CITIES.filter((x) => x.luma).map((x) => ({ city: x.id, place: x.luma })), devpost: results });
+});
+
+// Data scripts/collect.mjs fetched: { source: "luma", city, entries } or { source: "devpost-page", id, html }.
+app.post("/api/ingest", async (c) => {
+  const body = await c.req.json<{ source: string; city?: string; entries?: LumaEntry[]; id?: string; html?: string }>();
+  if (body.source === "luma") {
+    try {
+      return c.json({ source: "luma", city: body.city, saved: await save(c.env.DB, parseLuma(body.city ?? "", body.entries ?? [])) });
+    } catch (e) {
+      return c.json({ error: String(e) }, 400);
+    }
+  }
+  if (body.source === "devpost-page" && body.id?.startsWith("devpost:")) {
+    const d = parseDevpostPage(body.html ?? "");
+    await c.env.DB.prepare(
+      `UPDATE events SET details_fetched = 1, address = ?1, description = ?2,
+         lat = CASE WHEN ?1 IS NULL THEN lat END, lng = CASE WHEN ?1 IS NULL THEN lng END,
+         geocode_tried = CASE WHEN ?1 IS NULL THEN geocode_tried ELSE 0 END
+       WHERE id = ?3`,
+    )
+      .bind(d.address, d.description, body.id)
+      .run();
+    return c.json({ id: body.id, address: d.address });
+  }
+  return c.json({ error: "unknown source" }, 400);
+});
+
+async function save(db: D1Database, rows: Awaited<ReturnType<typeof mlh>>) {
   const seen = now();
   const upsert = db.prepare(
     `INSERT INTO events (id, source, kind, name, url, starts_at, ends_at, location_text, lat, lng, prize, people, host, image_url, last_seen)
@@ -107,31 +148,7 @@ app.post("/api/refresh", async (c) => {
   );
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   await db.prepare("DELETE FROM events WHERE ends_at < ?").bind(new Date(Date.now() - 30 * DAY).toISOString()).run();
-  return c.json({ source, saved: rows.length });
-});
-
-async function fillDevpostDetails(db: D1Database) {
-  const { results } = await db
-    .prepare("SELECT id, url FROM events WHERE source = 'devpost' AND details_fetched = 0 AND ends_at >= ? ORDER BY RANDOM() LIMIT 20")
-    .bind(now())
-    .all<{ id: string; url: string }>();
-  let found = 0;
-  const failed: string[] = [];
-  for (const r of results) {
-    const d = await devpostDetails(r.url);
-    if (typeof d === "string") {
-      failed.push(d); // blocked or down: try again next run
-      continue;
-    }
-    if (d.address) found++;
-    await db
-      .prepare(
-        "UPDATE events SET details_fetched = 1, address = ?, description = ?, lat = CASE WHEN ? IS NULL THEN lat END, lng = CASE WHEN ? IS NULL THEN lng END, geocode_tried = CASE WHEN ? IS NULL THEN geocode_tried ELSE 0 END WHERE id = ?",
-      )
-      .bind(d.address, d.description, d.address, d.address, d.address, r.id)
-      .run();
-  }
-  return { source: "devpost-details", checked: results.length, addresses: found, failed: [...new Set(failed)] };
+  return rows.length;
 }
 
 async function fillCoordinates(db: D1Database) {
