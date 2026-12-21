@@ -60,7 +60,7 @@ jobs:
           title="Submitted events waiting for review"
           open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
           if [ "$waiting" -gt 0 ] && [ -z "$open" ]; then
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Someone sent in an event. Approve or reject it at $SITE/review.html. This closes itself once nothing is waiting."
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Someone sent in an event. Approve or reject it at $SITE/review. This closes itself once nothing is waiting."
           elif [ "$waiting" -eq 0 ] && [ -n "$open" ]; then
             gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "Nothing waiting now."
           fi

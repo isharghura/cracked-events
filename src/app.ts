@@ -259,7 +259,9 @@ app.get("/api/pending", async (c) => {
   )
     .bind(now())
     .all<{ id: string; url: string }>();
-  return c.json({ luma: CITIES.filter((x) => x.luma).map((x) => ({ city: x.id, place: x.luma })), devpost: results });
+  // Luma has city pages for big cities; for the rest (Ottawa, Waterloo, Kingston) it searches around a point.
+  const luma = CITIES.map((x) => (x.luma ? { city: x.id, place: x.luma } : { city: x.id, lat: x.lat, lng: x.lng }));
+  return c.json({ luma, devpost: results });
 });
 
 // Data scripts/collect.mjs fetched: { source: "luma", city, entries } or { source: "devpost-page", id, html }.

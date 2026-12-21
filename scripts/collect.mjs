@@ -17,12 +17,13 @@ async function post(body) {
 
 const pending = await (await fetch(`${SITE}/api/pending`, { headers: auth })).json();
 
-for (const { city, place } of pending.luma) {
+for (const { city, place, lat, lng } of pending.luma) {
+  const where = place ? `discover_place_api_id=${place}` : `latitude=${lat}&longitude=${lng}`;
   const entries = [];
   let cursor = "";
   try {
     for (let page = 0; page < 4; page++) {
-      const url = `https://api.lu.ma/discover/get-paginated-events?discover_place_api_id=${place}&pagination_limit=50${cursor ? `&pagination_cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const url = `https://api.lu.ma/discover/get-paginated-events?${where}&pagination_limit=50${cursor ? `&pagination_cursor=${encodeURIComponent(cursor)}` : ""}`;
       const res = await fetch(url, { headers: { ...UA, Accept: "application/json" } });
       if (!res.ok) throw new Error(`Luma ${res.status}`);
       const d = await res.json();
