@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { CITIES, km } from "./cities";
 import { now, type Bindings, type EventRow } from "./env";
 import { geocode, type Spot } from "./geo";
+import { ics, type CalEvent } from "./ics";
+import { matches, parsePlaces } from "./places";
 import { devpost, hackclub, mlh, parseDevpostPage, parseLuma, type LumaEntry } from "./sources";
 import { continentOf, nameKey, perks, venueQueries } from "./text";
 
@@ -19,10 +21,10 @@ type Out = {
   perks: string[]; links: { source: string; url: string }[];
 };
 
-// Every upcoming event we could place on the map. The page filters by place itself.
-app.get("/api/events", async (c) => {
+// Every upcoming event we could place on the map, merged across sites.
+async function listEvents(db: D1Database): Promise<Out[]> {
   const t = Date.now();
-  const { results } = await c.env.DB.prepare(
+  const { results } = await db.prepare(
     `SELECT * FROM events WHERE ends_at >= ? AND last_seen >= ? AND lat IS NOT NULL ORDER BY starts_at`,
   )
     .bind(new Date(t - 6 * 3600_000).toISOString(), new Date(t - 4 * DAY).toISOString())
@@ -65,7 +67,12 @@ app.get("/api/events", async (c) => {
     out.push(ev);
   }
   out.sort((a, b) => a.start.localeCompare(b.start));
+  return out;
+}
 
+// The page filters by place itself.
+app.get("/api/events", async (c) => {
+  const out = await listEvents(c.env.DB);
   const updated = await c.env.DB.prepare("SELECT MAX(last_seen) AS t FROM events").first<{ t: string | null }>();
   c.header("Cache-Control", "public, max-age=300");
   return c.json({
@@ -73,6 +80,51 @@ app.get("/api/events", async (c) => {
     updated: updated?.t ?? null,
     events: out,
   });
+});
+
+// ---------- Calendars
+
+// "Hamilton, Ontario, CA" reads as "Hamilton, Ontario"; a bare venue gets its region.
+function placeText(e: Out): string | null {
+  const where = (e.where ?? "").replace(/,\s*(CA|US|USA|GB|UK)\s*$/i, "").trim();
+  if (!where) return e.region;
+  return e.region && !where.toLowerCase().includes(e.region.toLowerCase()) ? `${where}, ${e.region}` : where;
+}
+
+const toCal = (e: Out): CalEvent => ({
+  id: e.id, name: e.name, url: e.url, start: e.start, end: e.end,
+  where: placeText(e),
+  allDay: e.links[0].source === "devpost", // Devpost only gives dates
+});
+
+function calendarResponse(body: string, filename: string, maxAge: number) {
+  return new Response(body, {
+    headers: {
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Content-Disposition": `inline; filename="${filename}"`,
+      "Cache-Control": `public, max-age=${maxAge}`,
+    },
+  });
+}
+
+// One event, for "Add to calendar".
+app.get("/api/event.ics", async (c) => {
+  const id = c.req.query("id") ?? "";
+  const e = (await listEvents(c.env.DB)).find((x) => x.id === id);
+  if (!e) return c.text("That event isn't listed anymore.", 404);
+  return calendarResponse(ics([toCal(e)], e.name), "event.ics", 300);
+});
+
+// A feed of everything in your places, to subscribe to: same link format as the page.
+app.get("/api/calendar.ics", async (c) => {
+  const q = new URL(c.req.url).searchParams;
+  const picks = parsePlaces(q);
+  const kind = q.get("kind");
+  const events = (await listEvents(c.env.DB))
+    .filter((e) => (kind === "hackathon" || kind === "event" ? e.kind === kind : true))
+    .filter((e) => !picks.length || picks.some((p) => matches(e, p)))
+    .slice(0, 500);
+  return calendarResponse(ics(events.map(toCal), "cracked events"), "cracked-events.ics", 3600);
 });
 
 // ---------- Refreshing (called by .github/workflows/refresh.yml)

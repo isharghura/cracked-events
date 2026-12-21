@@ -72,3 +72,28 @@ test("venue queries", () => {
   assert.deepEqual(venueQueries("Global Online virtual online"), []);
   assert.deepEqual(venueQueries("Rice Hall"), ["Rice Hall"]);
 });
+
+test("places from a link", async () => {
+  const { parsePlaces, matches } = await import("./places.ts");
+  const picks = parsePlaces(new URLSearchParams("near=Toronto@43.653,-79.383,75&region=Ontario|CA&country=FR&continent=EU&country=bad"));
+  assert.deepEqual(picks.map((p) => p.t), ["near", "region", "country", "continent"]);
+  const hamilton = { lat: 43.2557, lng: -79.8711, region: "Ontario", country: "CA", continent: "NA" };
+  assert.ok(matches(hamilton, picks[0]));
+  assert.ok(matches(hamilton, picks[1]));
+  assert.ok(!matches(hamilton, picks[2]));
+});
+
+test("calendar files", async () => {
+  const { ics } = await import("./ics.ts");
+  const out = ics(
+    [
+      { id: "devpost:1", name: "Hack, the North; 2027", url: "https://x.devpost.com/", start: "2027-01-09T12:00:00.000Z", end: "2027-01-10T12:00:00.000Z", where: "Waterloo, Ontario", allDay: true },
+      { id: "mlh:2", name: "DeltaHacks", url: "https://deltahacks.com", start: "2027-01-09T13:00:00Z", end: "2027-01-10T22:00:00Z", where: null, allDay: false },
+    ],
+    "cracked events",
+  );
+  assert.ok(out.includes("DTSTART;VALUE=DATE:20270109\r\nDTEND;VALUE=DATE:20270111"));
+  assert.ok(out.includes("SUMMARY:Hack\\, the North\\; 2027"));
+  assert.ok(out.includes("DTSTART:20270109T130000Z"));
+  assert.ok(out.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75));
+});
