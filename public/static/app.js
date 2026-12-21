@@ -247,15 +247,26 @@ function whenLine(e) {
   return `${day(e.start)} to ${day(e.end)}`;
 }
 
+// "60 km from Toronto" when it's out of town from a city you picked.
+function distanceNote(e) {
+  let best = null;
+  for (const p of state.picks) {
+    if (p.t !== "near" || !matches(e, p)) continue;
+    const d = km(e.lat, e.lng, p.lat, p.lng);
+    if (!best || d < best.d) best = { d, name: p.name };
+  }
+  return best && best.d >= 15 ? `${Math.round(best.d / 5) * 5} km from ${best.name}` : "";
+}
+
 function card(e) {
   const hack = e.kind === "hackathon";
-  const extras = [
-    hack ? `<span class="kind">Hackathon</span>` : "",
-    e.prize ? `<span>${esc(e.prize)} in prizes</span>` : "",
-    ...e.perks.map((p) => `<span>${esc(p)}</span>`),
-    e.people ? `<span>${e.people.toLocaleString()} ${e.links[0].source === "luma" ? "going" : "registered"}</span>` : "",
-    e.host && e.host !== "MLH" ? `<span>by ${esc(e.host)}</span>` : "",
-  ].filter(Boolean);
+  const far = distanceNote(e);
+  const prize = e.prize ? `<span>${esc(e.prize)} in prizes</span>` : "";
+  const people = e.people ? `<span>${e.people.toLocaleString()} ${e.links[0].source === "luma" ? "going" : "registered"}</span>` : "";
+  const host = e.host && e.host !== "MLH" ? `<span>by ${esc(e.host)}</span>` : "";
+  const perkList = e.perks.map((p) => `<span>${esc(p)}</span>`);
+  // Hackathons lead with what's at stake; events with who's running them.
+  const extras = (hack ? [`<span class="kind">Hackathon</span>`, prize, people, ...perkList, host] : [host, people, ...perkList]).filter(Boolean);
   // a dot between plain-text details, none after the tag
   const extraHtml = extras.map((x, i) => (i > 0 && !extras[i - 1].includes('class="kind"') ? `<span aria-hidden="true">·</span>${x}` : x)).join("");
   const also = e.links.length > 1 ? `<div class="sources">Also on ${e.links.slice(1).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${SOURCES[l.source]}</a>`).join(", ")}</div>` : "";
@@ -264,7 +275,7 @@ function card(e) {
     <div class="body">
       <p class="name"><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a></p>
       <p class="meta">${esc(whenLine(e))}</p>
-      <p class="meta">${esc(placeLine(e))} · ${SOURCES[e.links[0].source]}</p>
+      <p class="meta">${esc(placeLine(e))}${far ? ` · ${esc(far)}` : ""} · ${SOURCES[e.links[0].source]}</p>
       ${extraHtml ? `<p class="extra">${extraHtml}</p>` : ""}
       ${also}
     </div>
@@ -283,17 +294,33 @@ function renderPicks() {
   document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
 }
 
+// "Happening now", "This week", "Next week", "Later in January", then months.
+function heading(e, now) {
+  const start = new Date(e.start);
+  if (start <= now) return "Happening now";
+  const monday = new Date(now);
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const week = 7 * 86_400_000;
+  if (start < new Date(monday.getTime() + week)) return "This week";
+  if (start < new Date(monday.getTime() + 2 * week)) return "Next week";
+  const month = start.toLocaleString("en", { month: "long" });
+  if (start.getFullYear() === now.getFullYear() && start.getMonth() === now.getMonth()) return `Later in ${month}`;
+  return start.getFullYear() === now.getFullYear() ? month : `${month} ${start.getFullYear()}`;
+}
+
 function renderList() {
   const list = visible();
   if (!list.length) {
     $("#list").innerHTML = `<p class="empty">Nothing coming up there yet. Try a bigger area, like the state or country.</p>`;
     return;
   }
-  let month = "";
+  const now = new Date();
+  let last = "";
   const html = [];
   for (const e of list) {
-    const m = fmt(e.start, tzFor(e), { month: "long", year: "numeric" });
-    if (m !== month) html.push(`<h3 class="month">${m}</h3>`), (month = m);
+    const h = heading(e, now);
+    if (h !== last) html.push(`<h3 class="month">${h}</h3>`), (last = h);
     html.push(card(e));
   }
   $("#list").innerHTML = html.join("");
