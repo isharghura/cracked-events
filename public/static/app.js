@@ -101,6 +101,57 @@ function addPick(p) {
   render();
 }
 
+// ---------- Links: ?near=Toronto@43.653,-79.383,75&region=Ontario|CA&country=FR&continent=EU&kind=hackathon
+// Same format as src/places.ts, which the calendar feed reads.
+
+function placesQuery(picks, kind) {
+  const q = new URLSearchParams();
+  for (const p of picks) {
+    if (p.t === "near") q.append("near", `${p.name}@${p.lat.toFixed(3)},${p.lng.toFixed(3)},${p.km}`);
+    else if (p.t === "region") q.append("region", `${p.name}|${p.country}`);
+    else q.append(p.t, p.code);
+  }
+  if (kind === "hackathon" || kind === "event") q.set("kind", kind);
+  return q.toString();
+}
+
+function picksFromQuery(q) {
+  const picks = [];
+  for (const v of q.getAll("near")) {
+    const at = v.lastIndexOf("@");
+    const [lat, lng, r] = v.slice(at + 1).split(",").map(Number);
+    if (at > 0 && Number.isFinite(lat) && Number.isFinite(lng)) picks.push({ t: "near", name: v.slice(0, at), lat, lng, km: Math.min(Math.max(r || 50, 5), 500) });
+  }
+  for (const v of q.getAll("region")) {
+    const [name, country] = v.split("|");
+    if (name && /^[A-Z]{2}$/.test(country || "")) picks.push({ t: "region", name, country });
+  }
+  for (const v of q.getAll("country")) if (/^[A-Z]{2}$/.test(v)) picks.push({ t: "country", code: v });
+  for (const v of q.getAll("continent")) if (CONTINENTS[v]) picks.push({ t: "continent", code: v });
+  return picks;
+}
+
+const SITE = location.origin;
+
+async function share() {
+  const url = `${SITE}/?${placesQuery(state.picks, state.kind)}`;
+  const names = state.picks.map(labelOf).join(", ");
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: "cracked events", text: `Hackathons and tech events in ${names}`, url });
+      return;
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Link copied.");
+  } catch {
+    prompt("Copy this link:", url);
+  }
+}
+
 // ---------- Search
 
 let searchSeq = 0;
@@ -204,6 +255,7 @@ const svg = (d, fill = "none") =>
   `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const STAR = '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>';
 const ICONS = {
+  cal: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
   star: svg(STAR),
   starOn: svg(STAR, "currentColor"),
   hide: svg('<path d="M3 3l18 18"/><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.6 6.6C4.3 8 2.7 10.2 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
@@ -298,6 +350,7 @@ function card(e) {
   const starred = state.starred.has(e.id);
   const actions = `<div class="actions">
       <button type="button" data-act="star" data-id="${esc(e.id)}" aria-pressed="${starred}">${ICONS[starred ? "starOn" : "star"]}${starred ? "Starred" : "Star"}</button>
+      <a href="/api/event.ics?id=${encodeURIComponent(e.id)}">${ICONS.cal}Calendar</a>
       <button type="button" data-act="hide" data-id="${esc(e.id)}">${ICONS.hide}Hide</button>
     </div>`;
   return `<article class="card ${hack ? "hackathon" : "event"}">
@@ -322,6 +375,11 @@ function renderPicks() {
         .join("")
     : `<p class="hint">Showing everywhere. Add the places you'd go to.</p>`;
   $("#clear").hidden = !state.picks.length;
+  $("#share").hidden = !state.picks.length;
+  const feed = `${SITE.replace(/^https?:/, "webcal:")}/api/calendar.ics?${placesQuery(state.picks, state.kind)}`;
+  $("#feed").innerHTML =
+    `Get ${state.picks.length ? "these places" : "everything"} in your calendar, kept up to date: ` +
+    `<a href="${esc(feed)}">Apple Calendar</a> or <button type="button" class="link" id="copy-feed" data-url="${esc(feed.replace(/^webcal:/, "https:"))}">copy the link for Google Calendar</button>.`;
   document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
   const stars = state.events.filter((e) => state.starred.has(e.id)).length;
   $("#starred-n").textContent = stars ? ` ${stars}` : "";
@@ -443,6 +501,18 @@ document.addEventListener("click", (ev) => {
   render();
 });
 
+$("#share").addEventListener("click", share);
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("#copy-feed");
+  if (!b) return;
+  try {
+    await navigator.clipboard.writeText(b.dataset.url);
+    toast("Link copied. In Google Calendar: Other calendars, From URL.");
+  } catch {
+    prompt("Copy this link:", b.dataset.url);
+  }
+});
+
 $("#q").addEventListener("input", onType);
 $("#q").addEventListener("focus", renderSuggestions);
 $("#q").addEventListener("keydown", (ev) => {
@@ -458,7 +528,25 @@ try {
   const d = await res.json();
   state.cities = d.cities;
   state.events = d.events;
-  if (firstVisit) {
+  const shared = picksFromQuery(new URLSearchParams(location.search));
+  if (shared.length) {
+    const before = { picks: state.picks, kind: state.kind };
+    state.picks = shared;
+    state.kind = new URLSearchParams(location.search).get("kind") || "all";
+    history.replaceState(null, "", "/");
+    save();
+    if (before.picks.length) {
+      setTimeout(() => toast(`Showing the places from the link. <button type="button" class="link" id="restore">Go back to mine</button>`), 300);
+      document.addEventListener("click", (ev) => {
+        if (!ev.target.closest("#restore")) return;
+        state.picks = before.picks;
+        state.kind = before.kind;
+        $("#toast").hidden = true;
+        save();
+        render();
+      });
+    }
+  } else if (firstVisit) {
     // Earlier versions saved a list of city ids.
     const old = JSON.parse(localStorage.getItem("cities") || "[]");
     state.picks = d.cities.filter((c) => old.includes(c.id)).map(cityPick);
