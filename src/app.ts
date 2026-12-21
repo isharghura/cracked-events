@@ -45,13 +45,12 @@ async function listEvents(db: D1Database): Promise<Out[]> {
 
   // The same hackathon listed on several sites: same name, close dates, close by.
   const out: Out[] = [];
-  const merged: { key: string; start: number; ev: Out }[] = [];
+  const byKey = new Map<string, { start: number; ev: Out }[]>(); // by name, so this stays fast with thousands of events
   for (const r of rows) {
     const key = nameKey(r.name);
     const start = Date.parse(r.starts_at);
-    const twin = merged.find(
-      (m) => m.key === key && key.length > 2 && Math.abs(m.start - start) < 4 * DAY && km(m.ev.lat, m.ev.lng, r.lat, r.lng) < 60,
-    );
+    const same = byKey.get(key) ?? [];
+    const twin = key.length > 2 ? same.find((m) => Math.abs(m.start - start) < 4 * DAY && km(m.ev.lat, m.ev.lng, r.lat, r.lng) < 60) : undefined;
     if (twin) {
       const e = twin.ev;
       if (!e.links.some((l) => l.source === r.source)) e.links.push({ source: r.source, url: r.url });
@@ -74,7 +73,8 @@ async function listEvents(db: D1Database): Promise<Out[]> {
       prize: r.prize, people: r.people, host: r.host,
       image: r.image_url, hostImage: r.host_image, banner: r.banner_url, firstSeen: r.first_seen ?? null, allDay: r.source === "devpost" || !!r.all_day, perks: perks(r.description), links: [{ source: r.source, url: r.url }],
     };
-    merged.push({ key, start, ev });
+    same.push({ start, ev });
+    byKey.set(key, same);
     out.push(ev);
   }
   out.sort((a, b) => a.start.localeCompare(b.start));
@@ -82,16 +82,29 @@ async function listEvents(db: D1Database): Promise<Out[]> {
 }
 
 // The page filters by place itself.
+// Cached at Cloudflare for 5 minutes, so the database is read a few times an hour, not on every visit.
 app.get("/api/events", async (c) => {
-  const out = await listEvents(c.env.DB);
-  const updated = await c.env.DB.prepare("SELECT MAX(last_seen) AS t FROM events").first<{ t: string | null }>();
-  c.header("Cache-Control", "public, max-age=300");
-  return c.json({
-    cities: CITIES.map(({ id, name, country, lat, lng, km, tz }) => ({ id, name, country, lat, lng, km, tz })),
-    updated: updated?.t ?? null,
-    events: out,
-  });
+  const cache = (caches as unknown as { default: Cache }).default;
+  const key = new Request(new URL("/api/events", c.req.url).toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+  const res = await eventsResponse(c.env.DB);
+  c.executionCtx.waitUntil(cache.put(key, res.clone()));
+  return res;
 });
+
+async function eventsResponse(db: D1Database): Promise<Response> {
+  const out = await listEvents(db);
+  const updated = await db.prepare("SELECT MAX(last_seen) AS t FROM events").first<{ t: string | null }>();
+  return Response.json(
+    {
+      cities: CITIES.map(({ id, name, country, lat, lng, km, tz }) => ({ id, name, country, lat, lng, km, tz })),
+      updated: updated?.t ?? null,
+      events: out,
+    },
+    { headers: { "Cache-Control": "public, max-age=300" } },
+  );
+}
 
 // Roughly where the visitor is, from Cloudflare's lookup of their connection (city level), so the
 // page can start near them. Nothing is stored, and it's never cached: it differs for every visitor.
@@ -259,8 +272,9 @@ app.get("/api/pending", async (c) => {
   )
     .bind(now())
     .all<{ id: string; url: string }>();
-  // Luma has city pages for big cities; for the rest (Ottawa, Waterloo, Kingston) it searches around a point.
-  const luma = CITIES.map((x) => (x.luma ? { city: x.id, place: x.luma } : { city: x.id, lat: x.lat, lng: x.lng }));
+  // Luma's city pages are a short hand-picked list (35 events for San Francisco), so search around each
+  // city's point instead, which pages through everything nearby (650+ for San Francisco).
+  const luma = CITIES.map((x) => ({ city: x.id, lat: x.lat, lng: x.lng }));
   return c.json({ luma, devpost: results });
 });
 

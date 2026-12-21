@@ -12,7 +12,7 @@ The best hackathons and events (the ones where you meet cracked people, win an i
 - If your places are quiet (under 10 events, like Ottawa), it offers the nearest busy cities with one tap. Your places stay saved in your browser.
 - Search for any city, state or province, country or continent, and pick as many as you like. A city means anything within about 50 km of it (more for big metros: the SF Bay Area takes in Stanford and San Jose). Nothing picked shows everything. Your picks are saved in the browser.
 - City search uses [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) from the browser; country names come from the browser itself.
-- Hackathons come from [MLH](https://www.mlh.com/seasons), [Devpost](https://devpost.com/hackathons) (in person only) and [Hack Club](https://hackathons.hackclub.com). Tech events come from [Luma](https://luma.com/discover) city listings (about 50 cities in North America, Europe, Asia and Australia, in `src/cities.ts`), filtered to tech. Places without a Luma listing (Ottawa, Waterloo) get hackathons but few other events.
+- Hackathons come from [MLH](https://www.mlh.com/seasons), [Devpost](https://devpost.com/hackathons) (in person only) and [Hack Club](https://hackathons.hackclub.com). Tech events come from [Luma](https://luma.com/discover): everything Luma has around each of about 50 cities (`src/cities.ts`), paged to the end, then filtered to tech by name and organizer. Luma's own city pages are a short hand-picked list, so the search goes by coordinates instead. Some places just have few public Luma events (Ottawa has about 5).
 - The same hackathon on two sites shows once, with links to both.
 - Add any event to Google Calendar in one tap (it opens Google Calendar on the web with the event filled in), or subscribe to a feed of your places (`/api/calendar.ics`) in Google or Apple Calendar. Share your places as a link; it carries places only.
 - Star events (they wait in the Starred tab), hide ones you don't care about (with undo), and see what's new since your last visit. All of it stays in your browser.
@@ -22,7 +22,7 @@ The best hackathons and events (the ones where you meet cracked people, win an i
 ## Stack
 - Cloudflare Pages for the site (plain HTML, CSS and JS in `public/`), Pages Functions (TypeScript, [Hono](https://hono.dev)) for `/api/*`
 - Cloudflare D1 (SQLite) for events
-- A GitHub Actions cron (`.github/workflows/refresh.yml`) runs every 4 hours. MLH, Devpost's list and Hack Club are fetched by the site itself (`/api/refresh`, one source per call, since free Workers get 50 outside fetches per request). Luma rate-limits Cloudflare and Devpost refuses it event pages, so `scripts/collect.mjs` fetches those from the Actions runner and posts the raw data to `/api/ingest`, where the site parses and saves it.
+- A GitHub Actions cron (`.github/workflows/refresh.yml`) runs every 4 hours. MLH, Devpost's list and Hack Club are fetched by the site itself (`/api/refresh`, one source per call, since free Workers get 50 outside fetches per request). Luma rate-limits Cloudflare and Devpost refuses it event pages, so `scripts/collect.mjs` fetches those from the Actions runner (Luma slowly, 1.2 s between requests, backing off when it refuses) and posts the raw data to `/api/ingest`, where the site parses and saves it.
 
 ## Run it locally
 ```sh
