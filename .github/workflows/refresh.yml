@@ -8,6 +8,9 @@ on:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,3 +47,20 @@ jobs:
             curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SECRET" "$SITE/api/refresh?source=geocode"
             echo
           done
+
+      - name: Open an issue when submitted events are waiting for review
+        if: always()
+        env:
+          SECRET: ${{ secrets.REFRESH_SECRET }}
+          SITE: https://crackedevents.pages.dev
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          waiting=$(curl -fsS --max-time 30 -H "Authorization: Bearer $SECRET" "$SITE/api/submissions" | jq '[.submissions[] | select(.status == "pending")] | length')
+          echo "$waiting waiting"
+          title="Submitted events waiting for review"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ "$waiting" -gt 0 ] && [ -z "$open" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Someone sent in an event. Approve or reject it at $SITE/review.html. This closes itself once nothing is waiting."
+          elif [ "$waiting" -eq 0 ] && [ -n "$open" ]; then
+            gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "Nothing waiting now."
+          fi

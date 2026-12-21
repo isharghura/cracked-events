@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <meta name="robots" content="noindex">
+  <title>Review · cracked events</title>
+</head>
+<body>
+  <header>
+    <p class="back"><a href="/">cracked events</a></p>
+    <h1>Review submissions</h1>
+  </header>
+
+  <form id="key" class="form" hidden>
+    <label>Refresh secret
+      <input name="secret" type="password" autocomplete="off" required>
+      <small>The REFRESH_SECRET from the Pages settings. Kept in this browser only.</small>
+    </label>
+    <button type="submit" class="primary">Open</button>
+  </form>
+
+  <div id="list"></div>
+  <p><button type="button" class="link" id="forget" hidden>Forget the secret on this device</button></p>
+
+  <script type="module" src="/static/review.js"></script>
+</body>
+</html>

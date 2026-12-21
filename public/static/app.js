@@ -1,5 +1,5 @@
 const $ = (s) => document.querySelector(s);
-const SOURCES = { mlh: "MLH", devpost: "Devpost", hackclub: "Hack Club", luma: "Luma" };
+const SOURCES = { mlh: "MLH", devpost: "Devpost", hackclub: "Hack Club", luma: "Luma", submitted: "Submitted" };
 const CONTINENTS = { NA: "North America", SA: "South America", EU: "Europe", AS: "Asia", AF: "Africa", OC: "Oceania" };
 const CONTINENT_ALIASES = { NA: ["na"], EU: ["eu"], SA: ["latin america"], OC: ["australia and oceania"] };
 const COUNTRY_ALIASES = { GB: ["uk", "england", "scotland", "wales", "britain", "great britain"], US: ["usa", "us", "america", "united states of america"], AE: ["uae"], NL: ["holland"], KR: ["korea"] };
@@ -370,7 +370,7 @@ function thumb(e) {
 
 function whenLine(e) {
   const tz = tzFor(e);
-  const timed = e.tz && !DATE_ONLY.has(e.links[0].source);
+  const timed = e.tz && !e.allDay;
   const day = (iso) => fmt(iso, tz, { weekday: "short", month: "short", day: "numeric" });
   if (day(e.start) === day(e.end)) return day(e.start) + (timed ? `, ${fmt(e.start, tz, { hour: "numeric", minute: "2-digit" })}` : "");
   return `${day(e.start)} to ${day(e.end)}`;
@@ -388,7 +388,6 @@ function distanceNote(e) {
 }
 
 // Opens Google Calendar on the web with the event filled in; one tap on Save adds it.
-const DATE_ONLY = new Set(["devpost", "submitted"]); // sources that only give dates
 function googleCalendarLink(e) {
   const stamp = (iso) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
   const day = (iso, plus = 0) => {
@@ -397,7 +396,7 @@ function googleCalendarLink(e) {
     return d.toISOString().slice(0, 10).replace(/-/g, "");
   };
   const end = e.end > e.start ? e.end : new Date(Date.parse(e.start) + 2 * 3600_000).toISOString();
-  const dates = DATE_ONLY.has(e.links[0].source) ? `${day(e.start)}/${day(e.end, 1)}` : `${stamp(e.start)}/${stamp(end)}`;
+  const dates = e.allDay ? `${day(e.start)}/${day(e.end, 1)}` : `${stamp(e.start)}/${stamp(end)}`;
   const q = new URLSearchParams({ action: "TEMPLATE", text: e.name, dates, location: placeLine(e), details: `${e.url}\n\nFound on cracked events: ${SITE}` });
   if (e.tz) q.set("ctz", e.tz);
   return `https://calendar.google.com/calendar/render?${q}`;

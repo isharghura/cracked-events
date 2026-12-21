@@ -48,3 +48,7 @@ Merging to `main` deploys (the Pages project is connected to this repo). Schema 
 - Submit an event (for the word-of-mouth ones), approved before it shows
 - Application deadlines and perks (travel paid, internship prizes) on each hackathon
 - Calendar feed (.ics) and a weekly email for your cities
+
+## Submitted events
+
+Anyone can send one in at `/submit.html`. It waits in the `submissions` table until approved at `/review.html` (sign in there with the `REFRESH_SECRET`). Every refresh run opens a GitHub issue when something is waiting and closes it once nothing is. Spam control: a hidden field bots fill in, at most 5 a day per sender (a salted hash of the IP, nothing else is kept), and nothing shows without approval.
