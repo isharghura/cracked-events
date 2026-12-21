@@ -228,6 +228,8 @@ h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
 @media (prefers-color-scheme: dark) { .actions button[aria-pressed="true"] { color: #fbbf24; } }
 
 .hidden-note { color: var(--dim); font-size: 14px; text-align: center; }
+.hidden-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--dim); font-size: 14px; margin: 16px 0 4px; }
+.hidden-head .links { display: flex; gap: 16px; }
 .toast {
   position: fixed;
   left: 16px;
