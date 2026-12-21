@@ -495,8 +495,13 @@ function heading(e, now) {
   return start.getFullYear() === now.getFullYear() ? month : `${month} ${start.getFullYear()}`;
 }
 
+// Draw the list a page at a time: everywhere is close to 2,000 events.
+const PAGE = 150;
+let shown = PAGE;
+
 function renderList() {
-  const list = visible();
+  const all = visible();
+  const list = all.slice(0, shown);
   if (!list.length) {
     $("#list").innerHTML =
       state.kind === "starred"
@@ -512,10 +517,15 @@ function renderList() {
     if (h !== last) html.push(`<h3 class="month">${h}</h3>`), (last = h);
     html.push(card(e));
   }
+  if (all.length > list.length) html.push(`<button type="button" class="more-btn" id="show-more">Show more (${all.length - list.length} left)</button>`);
   $("#list").innerHTML = html.join("");
 }
 
 function render() {
+  if (render.key !== JSON.stringify([state.picks, state.kind])) {
+    render.key = JSON.stringify([state.picks, state.kind]);
+    shown = PAGE; // new places or tab: start from the top page again
+  }
   renderPicks();
   renderList();
 }
@@ -594,6 +604,11 @@ document.addEventListener("click", (ev) => {
 });
 
 $("#share").addEventListener("click", share);
+$("#list").addEventListener("click", (ev) => {
+  if (!ev.target.closest("#show-more")) return;
+  shown += PAGE;
+  renderList();
+});
 $("#more").addEventListener("click", (ev) => {
   const b = ev.target.closest("[data-city]");
   const c = b && state.cities.find((x) => x.id === b.dataset.city);

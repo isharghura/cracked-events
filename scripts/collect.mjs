@@ -17,28 +17,65 @@ async function post(body) {
 
 const pending = await (await fetch(`${SITE}/api/pending`, { headers: auth })).json();
 
-for (const { city, place, lat, lng } of pending.luma) {
-  const where = place ? `discover_place_api_id=${place}` : `latitude=${lat}&longitude=${lng}`;
+// Luma: everything around each city, page by page, slowly. Luma refuses clients that ask too fast,
+// so wait between requests and back off when it pushes back.
+const LUMA_GAP = 1200;
+const sentLuma = new Set(); // cities overlap (Toronto and Waterloo); send each event once
+let lumaBlocked = 0;
+
+async function lumaPage(q) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(`https://api.lu.ma/discover/get-paginated-events?${q}`, { headers: { ...UA, Accept: "application/json" } });
+    if (res.ok) return res.json();
+    if (res.status !== 403 && res.status !== 429) throw new Error(`Luma ${res.status}`);
+    console.log(`  Luma ${res.status}, waiting a minute`);
+    await sleep(60_000);
+  }
+  throw new Error("Luma kept refusing");
+}
+
+// Only what parseLuma in src/sources.ts reads.
+const slim = (x) => ({
+  api_id: x.api_id,
+  guest_count: x.guest_count,
+  calendar: x.calendar && { name: x.calendar.name, avatar_url: x.calendar.avatar_url },
+  hosts: x.hosts?.slice(0, 1).map((h) => ({ name: h.name })) ?? null,
+  event: {
+    name: x.event.name, url: x.event.url, start_at: x.event.start_at, end_at: x.event.end_at, location_type: x.event.location_type,
+    cover_url: x.event.cover_url, timezone: x.event.timezone, coordinate: x.event.coordinate,
+    geo_address_info: x.event.geo_address_info && {
+      city_state: x.event.geo_address_info.city_state, region: x.event.geo_address_info.region, country_code: x.event.geo_address_info.country_code,
+    },
+  },
+});
+
+for (const { city, lat, lng } of pending.luma) {
   const entries = [];
-  let cursor = "";
+  let cursor = "", pages = 0;
   try {
-    for (let page = 0; page < 4; page++) {
-      const url = `https://api.lu.ma/discover/get-paginated-events?${where}&pagination_limit=50${cursor ? `&pagination_cursor=${encodeURIComponent(cursor)}` : ""}`;
-      const res = await fetch(url, { headers: { ...UA, Accept: "application/json" } });
-      if (!res.ok) throw new Error(`Luma ${res.status}`);
-      const d = await res.json();
-      entries.push(...d.entries);
+    for (; pages < 25; pages++) {
+      const q = new URLSearchParams({ latitude: lat, longitude: lng, pagination_limit: "50" });
+      if (cursor) q.set("pagination_cursor", cursor);
+      const d = await lumaPage(q);
+      for (const x of d.entries ?? []) {
+        if (x.event?.location_type !== "offline" || sentLuma.has(x.api_id)) continue;
+        sentLuma.add(x.api_id);
+        entries.push(slim(x));
+      }
+      await sleep(LUMA_GAP);
       if (!d.has_more || !d.next_cursor) break;
       cursor = d.next_cursor;
-      await sleep(500);
     }
-    console.log(`luma ${city}: ${entries.length} listed,`, await post({ source: "luma", city, entries }));
+    const results = [];
+    for (let i = 0; i < entries.length; i += 150) results.push(await post({ source: "luma", city, entries: entries.slice(i, i + 150) }));
+    console.log(`luma ${city}: ${entries.length} new in person over ${pages + 1} pages,`, results.join(" | ") || "nothing to send");
   } catch (e) {
-    failures++;
+    lumaBlocked++;
     console.log(`luma ${city}: ${e.message}`);
   }
-  await sleep(500);
 }
+// A city or two refused is normal; most of them refused means something changed.
+if (lumaBlocked > pending.luma.length / 2) failures++;
 
 const blocked = {};
 for (const { id, url } of pending.devpost) {

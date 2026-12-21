@@ -36,8 +36,14 @@ export function nameKey(name: string): string {
 const TECH =
   /\b(hack\w*|ai|a\.i\.|ml|llms?|gpt|agents?|agentic|startups?|founders?|vcs?|venture|demo ?day|builders?|build|developers?|devs?|engineer\w*|cod(e|ing)|tech\w*|robot\w*|hardware|product|yc|y combinator|launch|pitch|data|cloud|crypto|web3|gpu|open[- ]source|software|saas|infra\w*|devtools?|cursor|claude|openai|anthropic|python|rust|javascript|typescript|research|quant\w*|fintech|biotech|deep ?tech)\b/i;
 
+// Words that mean it isn't for builders, even when "startup" or "build" shows up. A clearly technical word still wins.
+const NOT_TECH = /\b(real estate|property|mortgage|personal brand\w*|career reset|fashion|beauty|wellness|yoga|meditation|astrology|dating|singles|wine|cooking|supper club|book club|run club|running)\b/i;
+const CLEARLY_TECH = /\b(hack\w*|ai|llms?|developers?|engineer\w*|cod(e|ing)|software|robot\w*|hardware|open[- ]source|python|rust|typescript)\b/i;
+
 export function looksTech(...texts: (string | null | undefined)[]): boolean {
-  return texts.some((t) => !!t && TECH.test(t));
+  const all = texts.filter(Boolean).join(" · ");
+  if (NOT_TECH.test(all) && !CLEARLY_TECH.test(all)) return false;
+  return TECH.test(all);
 }
 
 export function looksHackathon(name: string): boolean {

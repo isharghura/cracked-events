@@ -120,3 +120,13 @@ test("submitted events", async () => {
   assert.deepEqual(w, { starts_at: "2027-01-15T23:00:00.000Z", ends_at: "2027-01-17T23:00:00.000Z", all_day: false });
   assert.equal(when({ ...(s as object), startTime: null } as never, "America/Toronto").all_day, true);
 });
+
+test("tech filter skips lookalikes", async () => {
+  const { looksTech } = await import("./text.ts");
+  assert.ok(!looksTech("Real Estate & Property Investment Networking for Startups"));
+  assert.ok(!looksTech("2027 Reset: Build Your Career & Personal Brand Strategy"));
+  assert.ok(!looksTech("Founders Run Club"));
+  assert.ok(looksTech("AI x Fashion Coffee Club"));
+  assert.ok(looksTech("Munich Hardware Meetup"));
+  assert.ok(looksTech("Startup Pitch Events Ottawa: 5 Founders on Stage"));
+});
