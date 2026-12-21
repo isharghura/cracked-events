@@ -80,11 +80,15 @@ app.post("/api/refresh", async (c) => {
   if (source === "geocode") return c.json(await fillCoordinates(db));
 
   let rows;
-  if (source === "mlh") rows = await mlh();
-  else if (source === "hackclub") rows = await hackclub();
-  else if (source === "devpost") rows = await devpost();
-  else if (source === "luma") rows = await luma(c.req.query("city") ?? "");
-  else return c.json({ error: "unknown source" }, 400);
+  try {
+    if (source === "mlh") rows = await mlh();
+    else if (source === "hackclub") rows = await hackclub();
+    else if (source === "devpost") rows = await devpost();
+    else if (source === "luma") rows = await luma(c.req.query("city") ?? "");
+    else return c.json({ error: "unknown source" }, 400);
+  } catch (e) {
+    return c.json({ source, error: String(e) }, 502);
+  }
 
   const seen = now();
   const upsert = db.prepare(
@@ -112,9 +116,13 @@ async function fillDevpostDetails(db: D1Database) {
     .bind(now())
     .all<{ id: string; url: string }>();
   let found = 0;
+  const failed: string[] = [];
   for (const r of results) {
     const d = await devpostDetails(r.url);
-    if (!d) continue; // blocked or down: try again next run
+    if (typeof d === "string") {
+      failed.push(d); // blocked or down: try again next run
+      continue;
+    }
     if (d.address) found++;
     await db
       .prepare(
@@ -123,7 +131,7 @@ async function fillDevpostDetails(db: D1Database) {
       .bind(d.address, d.description, d.address, d.address, d.address, r.id)
       .run();
   }
-  return { source: "devpost-details", checked: results.length, addresses: found };
+  return { source: "devpost-details", checked: results.length, addresses: found, failed: [...new Set(failed)] };
 }
 
 async function fillCoordinates(db: D1Database) {

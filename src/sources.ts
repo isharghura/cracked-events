@@ -11,7 +11,7 @@ const base = { lat: null, lng: null, prize: null, people: null, host: null, imag
 
 async function json<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { ...UA, Accept: "application/json" } });
-  if (!res.ok) throw new Error(`${url}: ${res.status}`);
+  if (!res.ok) throw new Error(`${url}: ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json() as Promise<T>;
 }
 
@@ -123,9 +123,10 @@ export async function devpost(): Promise<Row[]> {
 }
 
 // A Devpost hackathon page has schema.org Event data with the street address and description.
-export async function devpostDetails(url: string): Promise<{ address: string | null; description: string | null } | null> {
+// A string means the page didn't load (its status).
+export async function devpostDetails(url: string): Promise<{ address: string | null; description: string | null } | string> {
   const res = await fetch(url, { headers: UA });
-  if (!res.ok) return null;
+  if (!res.ok) return `HTTP ${res.status}`;
   const html = await res.text();
   for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
     try {
