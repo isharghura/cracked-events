@@ -6,7 +6,7 @@ export type Bindings = {
 
 export type EventRow = {
   id: string;
-  source: "mlh" | "devpost" | "hackclub" | "luma";
+  source: "mlh" | "devpost" | "hackclub" | "luma" | "submitted";
   kind: "hackathon" | "event";
   name: string;
   url: string;
@@ -27,6 +27,7 @@ export type EventRow = {
   host_image: string | null;
   banner_url: string | null;
   first_seen?: string | null;
+  all_day?: number | null;
   description: string | null;
 };
 

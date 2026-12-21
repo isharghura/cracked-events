@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <title>Submit an event · cracked events</title>
+  <meta name="description" content="Send in an in-person hackathon or tech event for cracked events.">
+</head>
+<body>
+  <header>
+    <p class="back"><a href="/">cracked events</a></p>
+    <h1>Submit an event</h1>
+    <p class="tag-line">An in-person hackathon or tech event that's missing. It shows up once it's checked, usually within a day.</p>
+  </header>
+
+  <form id="form" class="form" novalidate>
+    <label>Event name
+      <input name="name" required maxlength="150" autocomplete="off" placeholder="uOttaHack 9">
+    </label>
+    <label>Link
+      <input name="url" type="url" required maxlength="500" inputmode="url" autocomplete="off" placeholder="https://">
+      <small>Where people find out more or sign up.</small>
+    </label>
+    <fieldset>
+      <legend>What is it</legend>
+      <div class="choice">
+        <label><input type="radio" name="kind" value="hackathon" checked> Hackathon</label>
+        <label><input type="radio" name="kind" value="event"> Tech event</label>
+      </div>
+    </fieldset>
+    <label>City
+      <input name="city" required maxlength="100" autocomplete="off" placeholder="Ottawa, Ontario">
+    </label>
+    <label><span>Venue <span class="opt">optional</span></span>
+      <input name="venue" maxlength="150" autocomplete="off" placeholder="University of Ottawa, STEM Complex">
+    </label>
+    <div class="pair">
+      <label>Starts
+        <input name="startDate" type="date" required>
+      </label>
+      <label><span>Time <span class="opt">optional</span></span>
+        <input name="startTime" type="time">
+      </label>
+    </div>
+    <div class="pair">
+      <label><span>Ends <span class="opt">if another day</span></span>
+        <input name="endDate" type="date">
+      </label>
+      <label><span>Time <span class="opt">optional</span></span>
+        <input name="endTime" type="time">
+      </label>
+    </div>
+    <small class="note">Times are local to the event.</small>
+    <label><span>Anything else <span class="opt">optional</span></span>
+      <textarea name="note" maxlength="500" rows="3" placeholder="Prizes, who it's for, anything that helps"></textarea>
+    </label>
+    <label class="trap" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
+    <p id="error" class="error" role="alert" hidden></p>
+    <button type="submit" class="primary">Send it in</button>
+  </form>
+
+  <div id="done" class="done" hidden>
+    <h2>Thanks</h2>
+    <p>It'll show up on the list once it's checked, usually within a day.</p>
+    <p><button type="button" class="link" id="another">Submit another</button> or <a href="/">back to the list</a>.</p>
+  </div>
+
+  <script type="module" src="/static/submit.js"></script>
+</body>
+</html>

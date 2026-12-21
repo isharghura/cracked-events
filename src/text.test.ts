@@ -97,3 +97,26 @@ test("calendar files", async () => {
   assert.ok(out.includes("DTSTART:20270109T130000Z"));
   assert.ok(out.split("\r\n").every((l) => new TextEncoder().encode(l).length <= 75));
 });
+
+test("submitted events", async () => {
+  const { checkSubmission, zonedToUtc, when } = await import("./submit.ts");
+  const today = new Date("2026-12-21T12:00:00Z");
+  const good = { name: " uOttaHack  9 ", url: "https://uottahack.ca", kind: "hackathon", city: "Ottawa, Ontario", startDate: "2027-01-15", startTime: "18:00", endDate: "2027-01-17", endTime: "" };
+  const s = checkSubmission(good, today);
+  assert.equal(typeof s, "object");
+  assert.equal((s as { name: string }).name, "uOttaHack 9");
+  assert.match(checkSubmission({ ...good, url: "uottahack.ca" }, today) as string, /full web address/);
+  assert.match(checkSubmission({ ...good, url: "javascript:alert(1)" }, today) as string, /full web address/);
+  assert.match(checkSubmission({ ...good, endDate: "2027-01-10" }, today) as string, /ends before/);
+  assert.match(checkSubmission({ ...good, startDate: "2026-11-01", endDate: "2026-11-02" }, today) as string, /already over/);
+  assert.match(checkSubmission({ ...good, kind: "party" }, today) as string, /hackathon or tech event/);
+
+  assert.equal(zonedToUtc("2027-01-15", "18:00", "America/Toronto"), "2027-01-15T23:00:00.000Z");
+  assert.equal(zonedToUtc("2027-07-15", "18:00", "America/Toronto"), "2027-07-15T22:00:00.000Z");
+  assert.equal(zonedToUtc("2027-03-14", "12:00", "America/Toronto"), "2027-03-14T16:00:00.000Z"); // clocks went forward that night
+  assert.equal(zonedToUtc("2027-01-15", "09:30", "Asia/Kolkata"), "2027-01-15T04:00:00.000Z");
+
+  const w = when(s as never, "America/Toronto");
+  assert.deepEqual(w, { starts_at: "2027-01-15T23:00:00.000Z", ends_at: "2027-01-17T23:00:00.000Z", all_day: false });
+  assert.equal(when({ ...(s as object), startTime: null } as never, "America/Toronto").all_day, true);
+});
