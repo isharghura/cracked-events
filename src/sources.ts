@@ -1,13 +1,13 @@
 import { CITIES } from "./cities";
 import { UA, type EventRow } from "./env";
-import { cleanPrize, looksHackathon, looksTech, parseDevpostDates, stripHtml } from "./text";
+import { cleanPrize, fullRegion, looksHackathon, looksTech, parseDevpostDates, stripHtml } from "./text";
 
 // Each scraper returns rows to upsert. Coordinates are filled when the source has them,
 // otherwise location_text is geocoded later (see geo.ts).
 
 type Row = Omit<EventRow, "city"> & { city?: string | null };
 
-const base = { lat: null, lng: null, prize: null, people: null, host: null, image_url: null, description: null, location_text: null };
+const base = { lat: null, lng: null, region: null, country: null, tz: null, prize: null, people: null, host: null, image_url: null, description: null, location_text: null };
 
 async function json<T>(url: string): Promise<T> {
   const res = await fetch(url, { headers: { ...UA, Accept: "application/json" } });
@@ -47,6 +47,8 @@ export async function mlh(): Promise<Row[]> {
         starts_at: e.startsAt,
         ends_at: e.endsAt,
         location_text: [v.city, v.state, v.country].filter(Boolean).join(", ") || e.location,
+        region: fullRegion(v.state, v.country),
+        country: v.country?.toUpperCase() || null,
         image_url: e.logoUrl,
         host: "MLH",
       });
@@ -59,7 +61,7 @@ export async function mlh(): Promise<Row[]> {
 // ---- Hack Club's public hackathon list. Has coordinates.
 type HcEvent = {
   id: string; name: string; website: string; start: string; end: string; logo: string | null;
-  city: string | null; state: string | null; country: string | null;
+  city: string | null; state: string | null; country: string | null; countryCode: string | null;
   latitude: number | null; longitude: number | null; virtual: boolean;
 };
 
@@ -79,6 +81,8 @@ export async function hackclub(): Promise<Row[]> {
       location_text: [e.city, e.state, e.country].filter(Boolean).join(", "),
       lat: e.latitude,
       lng: e.longitude,
+      region: fullRegion(e.state, e.countryCode),
+      country: e.countryCode?.toUpperCase() || null,
       image_url: e.logo,
     }));
 }
@@ -147,9 +151,9 @@ export type LumaEntry = {
   calendar: { name: string | null } | null;
   hosts: { name: string }[] | null;
   event: {
-    name: string; url: string; start_at: string; end_at: string; location_type: string; cover_url: string | null;
+    name: string; url: string; start_at: string; end_at: string; location_type: string; cover_url: string | null; timezone?: string;
     coordinate: { latitude: number; longitude: number } | null;
-    geo_address_info: { city_state?: string } | null;
+    geo_address_info: { city_state?: string; region?: string; country_code?: string } | null;
   };
 };
 
@@ -173,6 +177,9 @@ export function parseLuma(cityId: string, entries: LumaEntry[]): Row[] {
       location_text: e.geo_address_info?.city_state ?? city.name,
       lat: e.coordinate?.latitude ?? city.lat,
       lng: e.coordinate?.longitude ?? city.lng,
+      country: e.geo_address_info?.country_code?.toUpperCase() || city.country,
+      region: fullRegion(e.geo_address_info?.region, e.geo_address_info?.country_code?.toUpperCase() || city.country),
+      tz: e.timezone || city.tz,
       people: x.guest_count || null,
       host,
       image_url: e.cover_url,

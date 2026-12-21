@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import { CITIES, citiesFor } from "./cities";
+import { CITIES, km } from "./cities";
 import { now, type Bindings, type EventRow } from "./env";
-import { geocode } from "./geo";
+import { geocode, type Spot } from "./geo";
 import { devpost, hackclub, mlh, parseDevpostPage, parseLuma, type LumaEntry } from "./sources";
-import { nameKey, perks, venueQueries } from "./text";
+import { continentOf, nameKey, perks, venueQueries } from "./text";
 
 const app = new Hono<{ Bindings: Bindings }>();
 
@@ -14,30 +14,30 @@ const DAY = 86_400_000;
 
 type Out = {
   id: string; kind: string; name: string; url: string; start: string; end: string; where: string | null;
-  cities: string[]; prize: string | null; people: number | null; host: string | null; image: string | null;
+  lat: number; lng: number; region: string | null; country: string | null; continent: string | null; tz: string | null;
+  prize: string | null; people: number | null; host: string | null; image: string | null;
   perks: string[]; links: { source: string; url: string }[];
 };
 
+// Every upcoming event we could place on the map. The page filters by place itself.
 app.get("/api/events", async (c) => {
   const t = Date.now();
   const { results } = await c.env.DB.prepare(
     `SELECT * FROM events WHERE ends_at >= ? AND last_seen >= ? AND lat IS NOT NULL ORDER BY starts_at`,
   )
     .bind(new Date(t - 6 * 3600_000).toISOString(), new Date(t - 4 * DAY).toISOString())
-    .all<EventRow>();
+    .all<EventRow & { lat: number; lng: number }>();
 
-  const rows = results
-    .map((r) => ({ r, cities: citiesFor(r.lat, r.lng), key: nameKey(r.name) }))
-    .filter((x) => x.cities.length)
-    .sort((a, b) => PRIORITY.indexOf(a.r.source) - PRIORITY.indexOf(b.r.source));
+  const rows = results.sort((a, b) => PRIORITY.indexOf(a.source) - PRIORITY.indexOf(b.source));
 
-  // The same hackathon listed on several sites: same name, close dates, same city.
+  // The same hackathon listed on several sites: same name, close dates, close by.
   const out: Out[] = [];
   const merged: { key: string; start: number; ev: Out }[] = [];
-  for (const { r, cities, key } of rows) {
+  for (const r of rows) {
+    const key = nameKey(r.name);
     const start = Date.parse(r.starts_at);
     const twin = merged.find(
-      (m) => m.key === key && key.length > 2 && Math.abs(m.start - start) < 4 * DAY && m.ev.cities.some((x) => cities.includes(x)),
+      (m) => m.key === key && key.length > 2 && Math.abs(m.start - start) < 4 * DAY && km(m.ev.lat, m.ev.lng, r.lat, r.lng) < 60,
     );
     if (twin) {
       const e = twin.ev;
@@ -45,12 +45,17 @@ app.get("/api/events", async (c) => {
       e.prize ??= r.prize;
       e.people = Math.max(e.people ?? 0, r.people ?? 0) || null;
       e.image ??= r.image_url;
+      e.region ??= r.region;
+      e.tz ??= r.tz;
       e.perks = [...new Set([...e.perks, ...perks(r.description)])];
       continue;
     }
     const ev: Out = {
       id: r.id, kind: r.kind, name: r.name, url: r.url, start: r.starts_at, end: r.ends_at,
-      where: r.address || r.location_text, cities, prize: r.prize, people: r.people, host: r.host,
+      where: r.address || r.location_text,
+      lat: Math.round(r.lat * 1e4) / 1e4, lng: Math.round(r.lng * 1e4) / 1e4,
+      region: r.region, country: r.country, continent: continentOf(r.country), tz: r.tz,
+      prize: r.prize, people: r.people, host: r.host,
       image: r.image_url, perks: perks(r.description), links: [{ source: r.source, url: r.url }],
     };
     merged.push({ key, start, ev });
@@ -61,7 +66,7 @@ app.get("/api/events", async (c) => {
   const updated = await c.env.DB.prepare("SELECT MAX(last_seen) AS t FROM events").first<{ t: string | null }>();
   c.header("Cache-Control", "public, max-age=300");
   return c.json({
-    cities: CITIES.map(({ id, name, country, tz }) => ({ id, name, country, tz })),
+    cities: CITIES.map(({ id, name, country, lat, lng, km, tz }) => ({ id, name, country, lat, lng, km, tz })),
     updated: updated?.t ?? null,
     events: out,
   });
@@ -133,18 +138,25 @@ app.post("/api/ingest", async (c) => {
 async function save(db: D1Database, rows: Awaited<ReturnType<typeof mlh>>) {
   const seen = now();
   const upsert = db.prepare(
-    `INSERT INTO events (id, source, kind, name, url, starts_at, ends_at, location_text, lat, lng, prize, people, host, image_url, last_seen)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO events (id, source, kind, name, url, starts_at, ends_at, location_text, lat, lng, region, country, tz, prize, people, host, image_url, last_seen)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET
        kind = excluded.kind, name = excluded.name, url = excluded.url, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
        lat = CASE WHEN excluded.lat IS NOT NULL THEN excluded.lat WHEN events.location_text IS excluded.location_text THEN events.lat END,
        lng = CASE WHEN excluded.lng IS NOT NULL THEN excluded.lng WHEN events.location_text IS excluded.location_text THEN events.lng END,
        geocode_tried = CASE WHEN excluded.lat IS NOT NULL OR events.location_text IS excluded.location_text THEN events.geocode_tried ELSE 0 END,
+       -- the source's own region/country/tz when it gives them, else what geocoding found (if the place didn't change)
+       region = CASE WHEN excluded.region IS NOT NULL OR events.location_text IS NOT excluded.location_text THEN excluded.region ELSE events.region END,
+       country = CASE WHEN excluded.country IS NOT NULL OR events.location_text IS NOT excluded.location_text THEN excluded.country ELSE events.country END,
+       tz = CASE WHEN excluded.tz IS NOT NULL OR events.location_text IS NOT excluded.location_text THEN excluded.tz ELSE events.tz END,
        location_text = excluded.location_text,
        prize = excluded.prize, people = excluded.people, host = excluded.host, image_url = excluded.image_url, last_seen = excluded.last_seen`,
   );
   const stmts = rows.map((r) =>
-    upsert.bind(r.id, r.source, r.kind, r.name, r.url, r.starts_at, r.ends_at, r.location_text, r.lat, r.lng, r.prize, r.people, r.host, r.image_url, seen),
+    upsert.bind(
+      r.id, r.source, r.kind, r.name, r.url, r.starts_at, r.ends_at, r.location_text, r.lat, r.lng,
+      r.region, r.country, r.tz, r.prize, r.people, r.host, r.image_url, seen,
+    ),
   );
   for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
   await db.prepare("DELETE FROM events WHERE ends_at < ?").bind(new Date(Date.now() - 30 * DAY).toISOString()).run();
@@ -160,7 +172,7 @@ async function fillCoordinates(db: D1Database) {
   const started = Date.now();
   for (const r of results) {
     // Devpost's location is often a venue, not a city: see venueQueries.
-    let p: { lat: number; lng: number } | null | undefined = null;
+    let p: Spot | null | undefined = null;
     for (const q of r.address ? [r.address] : venueQueries(r.location_text)) {
       p = await geocode(db, q);
       if (p !== null) break; // found, or the services are down
@@ -168,10 +180,17 @@ async function fillCoordinates(db: D1Database) {
     // "Agentic Payments Hackathon Toronto 2.0" at "Highline Beta Hub"
     if (p === null) {
       const named = CITIES.find((x) => new RegExp(`\\b${x.name.split(" ")[0]}\\b`, "i").test(r.name));
-      if (named) p = { lat: named.lat, lng: named.lng };
+      if (named) p = { lat: named.lat, lng: named.lng, region: null, country: named.country, tz: named.tz };
     }
     if (p) placed++;
-    if (p !== undefined) await db.prepare("UPDATE events SET geocode_tried = 1, lat = ?, lng = ? WHERE id = ?").bind(p?.lat ?? null, p?.lng ?? null, r.id).run();
+    // What the source said wins; the lookup fills gaps.
+    if (p !== undefined)
+      await db
+        .prepare(
+          "UPDATE events SET geocode_tried = 1, lat = ?, lng = ?, region = COALESCE(region, ?), country = COALESCE(country, ?), tz = COALESCE(tz, ?) WHERE id = ?",
+        )
+        .bind(p?.lat ?? null, p?.lng ?? null, p?.region ?? null, p?.country ?? null, p?.tz ?? null, r.id)
+        .run();
     if (Date.now() - started > 20_000) break; // stay well inside the request time limit
   }
   return { source: "geocode", checked: results.length, placed };

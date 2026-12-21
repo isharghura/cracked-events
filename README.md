@@ -1,17 +1,18 @@
 # cracked events
 
-Every in-person hackathon and tech event in the cities you'd actually go to.
+Every in-person hackathon and tech event in the places you'd actually go to.
 
 Live at https://crackedevents.pages.dev
 
 ## Why
-The best hackathons and events (the ones where you meet cracked people, win an internship or get hired at a startup) usually reach you through a friend, if at all. This puts them in one list: pick your cities, see what's coming up.
+The best hackathons and events (the ones where you meet cracked people, win an internship or get hired at a startup) usually reach you through a friend, if at all. This puts them in one list: pick the places you'd go to, see what's coming up.
 
 ## How it works
-- Pick any of the cities (Ottawa, Toronto, Waterloo, Montreal, Kingston, Vancouver, SF Bay Area, LA, Seattle, New York, Boston, Philadelphia, DC, Chicago, Austin, London UK). An event shows under every city it's close to, so DeltaHacks in Hamilton shows under Toronto and Stanford under the Bay Area. Your picks are saved in the browser.
-- Hackathons come from [MLH](https://www.mlh.com/seasons), [Devpost](https://devpost.com/hackathons) (in person only) and [Hack Club](https://hackathons.hackclub.com). Tech events come from [Luma](https://luma.com/discover) city listings, filtered to tech.
+- Search for any city, state or province, country or continent, and pick as many as you like. A city means anything within about 50 km of it (more for big metros: the SF Bay Area takes in Stanford and San Jose). Nothing picked shows everything. Your picks are saved in the browser.
+- City search uses [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) from the browser; country names come from the browser itself.
+- Hackathons come from [MLH](https://www.mlh.com/seasons), [Devpost](https://devpost.com/hackathons) (in person only) and [Hack Club](https://hackathons.hackclub.com). Tech events come from [Luma](https://luma.com/discover) city listings (about 50 cities in North America, Europe, Asia and Australia, in `src/cities.ts`), filtered to tech. Places without a Luma listing (Ottawa, Waterloo) get hackathons but few other events.
 - The same hackathon on two sites shows once, with links to both.
-- Places are turned into coordinates with [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) (and [Nominatim](https://nominatim.org) for venue names, skipping names that match places far apart), cached so each place is looked up once.
+- Each event gets coordinates, its state or province, country and time zone. Places are looked up with [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) (and [Nominatim](https://nominatim.org) for venue names, skipping names that match places far apart), cached so each place is looked up once.
 
 ## Stack
 - Cloudflare Pages for the site (plain HTML, CSS and JS in `public/`), Pages Functions (TypeScript, [Hono](https://hono.dev)) for `/api/*`

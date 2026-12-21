@@ -17,6 +17,9 @@ export type EventRow = {
   city: string | null;
   lat: number | null;
   lng: number | null;
+  region: string | null;
+  country: string | null;
+  tz: string | null;
   prize: string | null;
   people: number | null;
   host: string | null;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrize, looksTech, nameKey, parseDevpostDates, perks, pickPlace, venueQueries } from "./text.ts";
-import { citiesFor } from "./cities.ts";
+import { cleanPrize, looksTech, nameKey, parseDevpostDates, perks, pickPlace, venueQueries, fullRegion, continentOf } from "./text.ts";
+import { CITIES } from "./cities.ts";
 
 test("devpost dates", () => {
   assert.deepEqual(parseDevpostDates("Feb 06, 2027"), { start: "2027-02-06T12:00:00.000Z", end: "2027-02-06T12:00:00.000Z" });
@@ -35,12 +35,16 @@ test("perks", () => {
   assert.deepEqual(perks("We offer travel reimbursement and the winners get an internship at Amplitude"), ["Travel paid", "Internship prize"]);
 });
 
-test("cities", () => {
-  assert.deepEqual(citiesFor(43.2557, -79.8711), ["toronto"]); // Hamilton (DeltaHacks)
-  assert.deepEqual(citiesFor(37.4275, -122.1697), ["bay"]); // Stanford
-  assert.deepEqual(citiesFor(43.4723, -80.5449), ["waterloo"]);
-  assert.deepEqual(citiesFor(45.4231, -75.6831), ["ottawa"]);
-  assert.deepEqual(citiesFor(13, 80), []);
+test("regions and continents", () => {
+  assert.equal(fullRegion("CA", "US"), "California");
+  assert.equal(fullRegion("ON", "CA"), "Ontario");
+  assert.equal(fullRegion("Ontario ", "CA"), "Ontario");
+  assert.equal(fullRegion("West Yorkshire", "GB"), "West Yorkshire");
+  assert.equal(continentOf("FR"), "EU");
+  assert.equal(continentOf("ca"), "NA");
+  assert.equal(continentOf("IN"), "AS");
+  assert.equal(continentOf("ZZ"), null);
+  for (const c of CITIES) assert.ok(continentOf(c.country), c.id);
 });
 
 test("pick the right Hamilton", () => {
