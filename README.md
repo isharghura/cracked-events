@@ -16,7 +16,7 @@ The best hackathons and events (the ones where you meet cracked people, win an i
 ## Stack
 - Cloudflare Pages for the site (plain HTML, CSS and JS in `public/`), Pages Functions (TypeScript, [Hono](https://hono.dev)) for `/api/*`
 - Cloudflare D1 (SQLite) for events
-- A GitHub Actions cron (`.github/workflows/refresh.yml`) calls `/api/refresh` every 4 hours, one source per call, since free Workers get 50 outside fetches per request
+- A GitHub Actions cron (`.github/workflows/refresh.yml`) runs every 4 hours. MLH, Devpost's list and Hack Club are fetched by the site itself (`/api/refresh`, one source per call, since free Workers get 50 outside fetches per request). Luma rate-limits Cloudflare and Devpost refuses it event pages, so `scripts/collect.mjs` fetches those from the Actions runner and posts the raw data to `/api/ingest`, where the site parses and saves it.
 
 ## Run it locally
 ```sh
@@ -25,9 +25,11 @@ echo "REFRESH_SECRET=localtest" > .dev.vars
 npm run db:migrate:local
 npm run dev   # http://localhost:8788
 # fill it:
-for s in mlh hackclub devpost "luma&city=toronto" geocode; do
+for s in mlh hackclub devpost; do
   curl -X POST -H "Authorization: Bearer localtest" "http://localhost:8788/api/refresh?source=$s"; echo
 done
+SITE=http://localhost:8788 REFRESH_SECRET=localtest node scripts/collect.mjs
+curl -X POST -H "Authorization: Bearer localtest" "http://localhost:8788/api/refresh?source=geocode"
 ```
 Devpost blocks event page requests from most laptops, so Devpost addresses only fill in on the deployed site.
 

@@ -122,12 +122,10 @@ export async function devpost(): Promise<Row[]> {
   return rows;
 }
 
-// A Devpost hackathon page has schema.org Event data with the street address and description.
-// A string means the page didn't load (its status).
-export async function devpostDetails(url: string): Promise<{ address: string | null; description: string | null } | string> {
-  const res = await fetch(url, { headers: UA });
-  if (!res.ok) return `HTTP ${res.status}`;
-  const html = await res.text();
+// A Devpost hackathon page has schema.org Event data with the address and description.
+// Devpost refuses these pages to Cloudflare, so scripts/collect.mjs (GitHub Actions) fetches
+// them and posts the <script type="application/ld+json"> blocks here.
+export function parseDevpostPage(html: string): { address: string | null; description: string | null } {
   for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
     try {
       const d = JSON.parse(m[1]);
@@ -142,50 +140,43 @@ export async function devpostDetails(url: string): Promise<{ address: string | n
   return { address: null, description: null };
 }
 
-// ---- Luma city listings. Mixed with non-tech events, so filtered by name and host.
-type LumaEntry = {
+// ---- Luma city listings, mixed with non-tech events, so filtered by name and host.
+// Luma rate-limits Cloudflare, so scripts/collect.mjs fetches the listing and posts its entries here.
+export type LumaEntry = {
   api_id: string; guest_count: number;
-  calendar: { name: string | null };
-  hosts: { name: string }[];
+  calendar: { name: string | null } | null;
+  hosts: { name: string }[] | null;
   event: {
     name: string; url: string; start_at: string; end_at: string; location_type: string; cover_url: string | null;
     coordinate: { latitude: number; longitude: number } | null;
-    geo_address_info: { city_state?: string; full_address?: string } | null;
+    geo_address_info: { city_state?: string } | null;
   };
 };
 
-export async function luma(cityId: string): Promise<Row[]> {
+export function parseLuma(cityId: string, entries: LumaEntry[]): Row[] {
   const city = CITIES.find((c) => c.id === cityId);
-  if (!city?.luma) throw new Error(`no Luma listing for ${cityId}`);
+  if (!city) throw new Error(`unknown city ${cityId}`);
   const rows: Row[] = [];
-  let cursor = "";
-  for (let page = 0; page < 4; page++) {
-    const d = await json<{ entries: LumaEntry[]; has_more: boolean; next_cursor?: string }>(
-      `https://api.lu.ma/discover/get-paginated-events?discover_place_api_id=${city.luma}&pagination_limit=50${cursor ? `&pagination_cursor=${cursor}` : ""}`,
-    );
-    for (const x of d.entries) {
-      const e = x.event;
-      const host = x.calendar?.name && x.calendar.name !== "Personal" ? x.calendar.name : x.hosts?.[0]?.name ?? null;
-      if (e.location_type !== "offline" || !looksTech(e.name, x.calendar?.name)) continue;
-      rows.push({
-        ...base,
-        id: `luma:${x.api_id}`,
-        source: "luma",
-        kind: looksHackathon(e.name) ? "hackathon" : "event",
-        name: e.name.trim(),
-        url: `https://luma.com/${e.url}`,
-        starts_at: e.start_at,
-        ends_at: e.end_at,
-        location_text: e.geo_address_info?.city_state ?? city.name,
-        lat: e.coordinate?.latitude ?? city.lat,
-        lng: e.coordinate?.longitude ?? city.lng,
-        people: x.guest_count || null,
-        host,
-        image_url: e.cover_url,
-      });
-    }
-    if (!d.has_more || !d.next_cursor) break;
-    cursor = encodeURIComponent(d.next_cursor);
+  for (const x of entries) {
+    const e = x.event;
+    if (!e?.name || !e.start_at || e.location_type !== "offline" || !looksTech(e.name, x.calendar?.name)) continue;
+    const host = x.calendar?.name && x.calendar.name !== "Personal" ? x.calendar.name : x.hosts?.[0]?.name ?? null;
+    rows.push({
+      ...base,
+      id: `luma:${x.api_id}`,
+      source: "luma",
+      kind: looksHackathon(e.name) ? "hackathon" : "event",
+      name: e.name.trim(),
+      url: `https://luma.com/${e.url}`,
+      starts_at: e.start_at,
+      ends_at: e.end_at || e.start_at,
+      location_text: e.geo_address_info?.city_state ?? city.name,
+      lat: e.coordinate?.latitude ?? city.lat,
+      lng: e.coordinate?.longitude ?? city.lng,
+      people: x.guest_count || null,
+      host,
+      image_url: e.cover_url,
+    });
   }
   return rows;
 }

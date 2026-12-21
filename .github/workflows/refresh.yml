@@ -9,22 +9,38 @@ jobs:
   refresh:
     runs-on: ubuntu-latest
     steps:
-      - name: Pull every source into the site
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sources the site fetches itself
         env:
           SECRET: ${{ secrets.REFRESH_SECRET }}
           SITE: https://crackedevents.pages.dev
         run: |
           failed=0
-          call() {
-            echo "== $1"
-            curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SECRET" "$SITE/api/refresh?source=$1" || failed=1
+          for s in mlh hackclub devpost; do
+            echo "== $s"
+            curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SECRET" "$SITE/api/refresh?source=$s" || failed=1
             echo
-          }
-          call mlh
-          call hackclub
-          call devpost
-          for city in bay toronto montreal nyc boston london seattle la austin vancouver chicago; do call "luma&city=$city"; done
-          # Devpost pages give the real address. 20 a call.
-          for i in 1 2 3 4; do call devpost-details; done
-          for i in 1 2 3 4; do call geocode; done
+          done
           exit $failed
+
+      - name: Luma listings and Devpost pages (Cloudflare gets blocked, so fetched from here)
+        if: always()
+        env:
+          REFRESH_SECRET: ${{ secrets.REFRESH_SECRET }}
+          SITE: https://crackedevents.pages.dev
+        run: node scripts/collect.mjs
+
+      - name: Place events on the map
+        if: always()
+        env:
+          SECRET: ${{ secrets.REFRESH_SECRET }}
+          SITE: https://crackedevents.pages.dev
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -fsS --max-time 120 -X POST -H "Authorization: Bearer $SECRET" "$SITE/api/refresh?source=geocode"
+            echo
+          done
