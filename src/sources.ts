@@ -99,7 +99,7 @@ export async function devpost(): Promise<Row[]> {
     );
     for (const h of d.hackathons) {
       const dates = parseDevpostDates(h.submission_period_dates);
-      if (!dates || h.invite_only) continue;
+      if (!dates || h.invite_only || /\btest\b/i.test(h.title)) continue; // "hacks test"
       const thumb = h.thumbnail_url?.startsWith("//") ? `https:${h.thumbnail_url}` : h.thumbnail_url;
       rows.push({
         ...base,

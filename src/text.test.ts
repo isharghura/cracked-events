@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanPrize, looksTech, nameKey, parseDevpostDates, perks, pickPlace } from "./text.ts";
+import { cleanPrize, looksTech, nameKey, parseDevpostDates, perks, pickPlace, venueQueries } from "./text.ts";
 import { citiesFor } from "./cities.ts";
 
 test("devpost dates", () => {
@@ -50,4 +50,21 @@ test("pick the right Hamilton", () => {
   ];
   assert.equal(pickPlace(towns, ["Ohio", "US"])?.admin1, "Ohio");
   assert.equal(pickPlace(towns, [])?.admin1, "Ontario");
+});
+
+test("exact names beat bigger matches", () => {
+  const places = [
+    { name: "Vancouver Island", latitude: 49.65, longitude: -125.45, country: "Canada", population: 870000 },
+    { name: "Vancouver", latitude: 49.25, longitude: -123.12, country: "Canada", population: 600000 },
+  ];
+  assert.equal(pickPlace(places, ["Canada"], "Vancouver")?.name, "Vancouver");
+});
+
+test("venue queries", () => {
+  assert.deepEqual(venueQueries("Kent State University - DI Hub"), ["Kent State University - DI Hub", "Kent State University", "DI Hub"]);
+  assert.deepEqual(venueQueries("Santa Clara Convention Center and Online"), ["Santa Clara Convention Center"]);
+  assert.deepEqual(venueQueries("Gurugram, Delhi NCR (Exact Venue TBA)"), ["Gurugram, Delhi NCR", "Gurugram", "Delhi NCR"]);
+  assert.deepEqual(venueQueries("TBD"), []);
+  assert.deepEqual(venueQueries("Global Online virtual online"), []);
+  assert.deepEqual(venueQueries("Rice Hall"), ["Rice Hall"]);
 });

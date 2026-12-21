@@ -70,16 +70,27 @@ export function perks(text: string | null | undefined): string[] {
 
 // Open-Meteo returns every town with the name. Prefer the one whose state or country
 // matches the rest of the location ("Hamilton, Ontario"), then the biggest.
-export type Place = { latitude: number; longitude: number; admin1?: string; country?: string; country_code?: string; population?: number };
+export type Place = { name?: string; latitude: number; longitude: number; admin1?: string; country?: string; country_code?: string; population?: number };
 
-export function pickPlace(results: Place[], rest: string[]): Place | null {
+export function pickPlace(results: Place[], rest: string[], name = ""): Place | null {
   const want = rest.map((s) => s.toLowerCase().trim()).filter(Boolean);
   let best: Place | null = null;
   let bestScore = -1;
   for (const r of results) {
     const have = [r.admin1, r.country, r.country_code].filter(Boolean).map((s) => s!.toLowerCase());
-    const score = want.filter((w) => have.includes(w)).length * 1e9 + (r.population ?? 0);
+    const exact = r.name?.toLowerCase() === name.toLowerCase().trim() ? 1e12 : 0; // "Vancouver", not "Vancouver Island"
+    const score = exact + want.filter((w) => have.includes(w)).length * 1e9 + (r.population ?? 0);
     if (score > bestScore) (best = r), (bestScore = score);
   }
   return best;
+}
+
+// Devpost venues: "Kent State University - DI Hub", "Applied Sciences Building - SFU Burnaby".
+// The whole string first, then each part, skipping placeholders.
+export function venueQueries(location: string | null): string[] {
+  if (!location) return [];
+  const v = location.replace(/\s*(\+|and)\s*online.*$/i, "").replace(/\(.*?\)/g, "").replace(/[.\s]+$/, "").trim();
+  if (!v || /^(tbd|tba|online|virtual)\b|\bonline$/i.test(v)) return [];
+  const parts = v.split(/\s+-\s*|\s*-\s+|,\s*/).map((x) => x.trim()).filter((x) => x.length > 3);
+  return [...new Set([v, ...(parts.length > 1 ? parts : [])])];
 }

@@ -1,8 +1,11 @@
 import { UA } from "./env";
+import { km } from "./cities";
 import { pickPlace, type Place } from "./text";
 
 // Coordinates for a place name, cached in D1 so each place is looked up once.
-// Open-Meteo's city search first (free, no key, reliable), then Photon for venue names.
+// Open-Meteo's city search first (free, no key, reliable), then Nominatim for venue names
+// ("Healey Family Student Center"). A venue name that matches places far apart ("Rice Hall")
+// counts as not found, so an event never lands in the wrong city.
 // undefined: the lookup services failed, try again next run.
 export async function geocode(db: D1Database, query: string): Promise<{ lat: number; lng: number } | null | undefined> {
   const key = query.toLowerCase().trim();
@@ -11,7 +14,7 @@ export async function geocode(db: D1Database, query: string): Promise<{ lat: num
 
   let out = await openMeteo(query);
   if (!out) {
-    const p = await photon(query);
+    const p = await nominatim(query);
     if (p === undefined) return undefined;
     out = p;
   }
@@ -28,22 +31,29 @@ async function openMeteo(query: string) {
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return undefined;
-    const p = pickPlace(((await res.json()) as { results?: Place[] }).results ?? [], rest);
+    const p = pickPlace(((await res.json()) as { results?: Place[] }).results ?? [], rest, name);
     return p ? { lat: p.latitude, lng: p.longitude } : null;
   } catch {
     return undefined;
   }
 }
 
-async function photon(query: string) {
+// Nominatim's usage policy: at most one request a second, a User-Agent naming the app, cache results.
+let lastNominatim = 0;
+
+async function nominatim(query: string) {
+  const wait = lastNominatim + 1100 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastNominatim = Date.now();
   try {
-    const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=1&lang=en`, {
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=5`, {
       headers: UA,
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return undefined;
-    const f = ((await res.json()) as { features: { geometry: { coordinates: [number, number] } }[] }).features[0];
-    return f ? { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] } : null;
+    const pts = ((await res.json()) as { lat: string; lon: string }[]).map((p) => ({ lat: Number(p.lat), lng: Number(p.lon) }));
+    if (!pts.length || pts.some((p) => km(p.lat, p.lng, pts[0].lat, pts[0].lng) > 100)) return null;
+    return pts[0];
   } catch {
     return undefined;
   }

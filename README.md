@@ -11,7 +11,7 @@ The best hackathons and events (the ones where you meet cracked people, win an i
 - Pick any of the cities (Ottawa, Toronto, Waterloo, Montreal, Kingston, Vancouver, SF Bay Area, LA, Seattle, New York, Boston, Philadelphia, DC, Chicago, Austin, London UK). An event shows under every city it's close to, so DeltaHacks in Hamilton shows under Toronto and Stanford under the Bay Area. Your picks are saved in the browser.
 - Hackathons come from [MLH](https://www.mlh.com/seasons), [Devpost](https://devpost.com/hackathons) (in person only) and [Hack Club](https://hackathons.hackclub.com). Tech events come from [Luma](https://luma.com/discover) city listings, filtered to tech.
 - The same hackathon on two sites shows once, with links to both.
-- Places are turned into coordinates with [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) (and [Photon](https://photon.komoot.io) for venue names), cached so each place is looked up once.
+- Places are turned into coordinates with [Open-Meteo](https://open-meteo.com/en/docs/geocoding-api) (and [Nominatim](https://nominatim.org) for venue names, skipping names that match places far apart), cached so each place is looked up once.
 
 ## Stack
 - Cloudflare Pages for the site (plain HTML, CSS and JS in `public/`), Pages Functions (TypeScript, [Hono](https://hono.dev)) for `/api/*`

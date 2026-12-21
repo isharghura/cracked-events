@@ -52,9 +52,8 @@ for (const { id, url } of pending.devpost) {
   console.log(`devpost ${url}:`, await post({ source: "devpost-page", id, html: blocks.join("\n") }));
   await sleep(300);
 }
-if (Object.keys(blocked).length) {
-  failures++;
-  console.log("devpost pages that didn't load, by status:", blocked);
-}
+// Devpost shows a bot check to most automated clients, so this is expected and not a failure:
+// those events are placed from their venue name instead.
+if (Object.keys(blocked).length) console.log("devpost pages that didn't load, by status:", blocked);
 
 process.exit(failures ? 1 : 0);
