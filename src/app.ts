@@ -82,6 +82,17 @@ app.get("/api/events", async (c) => {
   });
 });
 
+// Roughly where the visitor is, from Cloudflare's lookup of their connection (city level), so the
+// page can start near them. Nothing is stored, and it's never cached: it differs for every visitor.
+app.get("/api/whereami", (c) => {
+  const cf = (c.req.raw as Request & { cf?: IncomingRequestCfProperties }).cf;
+  c.header("Cache-Control", "private, no-store");
+  const lat = Number(cf?.latitude);
+  const lng = Number(cf?.longitude);
+  if (!cf || !Number.isFinite(lat) || !Number.isFinite(lng)) return c.json({ found: false });
+  return c.json({ found: true, city: cf.city ?? null, region: cf.region ?? null, country: cf.country ?? null, lat, lng });
+});
+
 // ---------- Calendars
 
 // "Hamilton, Ontario, CA" reads as "Hamilton, Ontario"; a bare venue gets its region.
