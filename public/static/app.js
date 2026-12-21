@@ -370,7 +370,7 @@ function thumb(e) {
 
 function whenLine(e) {
   const tz = tzFor(e);
-  const timed = e.tz && e.links[0].source !== "devpost";
+  const timed = e.tz && !DATE_ONLY.has(e.links[0].source);
   const day = (iso) => fmt(iso, tz, { weekday: "short", month: "short", day: "numeric" });
   if (day(e.start) === day(e.end)) return day(e.start) + (timed ? `, ${fmt(e.start, tz, { hour: "numeric", minute: "2-digit" })}` : "");
   return `${day(e.start)} to ${day(e.end)}`;
@@ -385,6 +385,22 @@ function distanceNote(e) {
     if (!best || d < best.d) best = { d, name: p.name };
   }
   return best && best.d >= 15 ? `${Math.round(best.d / 5) * 5} km from ${best.name}` : "";
+}
+
+// Opens Google Calendar on the web with the event filled in; one tap on Save adds it.
+const DATE_ONLY = new Set(["devpost", "submitted"]); // sources that only give dates
+function googleCalendarLink(e) {
+  const stamp = (iso) => new Date(iso).toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "");
+  const day = (iso, plus = 0) => {
+    const d = new Date(iso);
+    d.setUTCDate(d.getUTCDate() + plus);
+    return d.toISOString().slice(0, 10).replace(/-/g, "");
+  };
+  const end = e.end > e.start ? e.end : new Date(Date.parse(e.start) + 2 * 3600_000).toISOString();
+  const dates = DATE_ONLY.has(e.links[0].source) ? `${day(e.start)}/${day(e.end, 1)}` : `${stamp(e.start)}/${stamp(end)}`;
+  const q = new URLSearchParams({ action: "TEMPLATE", text: e.name, dates, location: placeLine(e), details: `${e.url}\n\nFound on cracked events: ${SITE}` });
+  if (e.tz) q.set("ctz", e.tz);
+  return `https://calendar.google.com/calendar/render?${q}`;
 }
 
 function card(e) {
@@ -402,7 +418,7 @@ function card(e) {
   const starred = state.starred.has(e.id);
   const actions = `<div class="actions">
       <button type="button" data-act="star" data-id="${esc(e.id)}" aria-pressed="${starred}">${ICONS[starred ? "starOn" : "star"]}${starred ? "Starred" : "Star"}</button>
-      <a href="/api/event.ics?id=${encodeURIComponent(e.id)}">${ICONS.cal}Calendar</a>
+      <a href="${esc(googleCalendarLink(e))}" target="_blank" rel="noopener">${ICONS.cal}Google Calendar</a>
       <button type="button" data-act="hide" data-id="${esc(e.id)}">${ICONS.hide}Hide</button>
     </div>`;
   return `<article class="card ${hack ? "hackathon" : "event"}">
@@ -431,7 +447,8 @@ function renderPicks() {
   const feed = `${SITE.replace(/^https?:/, "webcal:")}/api/calendar.ics?${placesQuery(state.picks, state.kind)}`;
   $("#feed").innerHTML =
     `Get ${state.picks.length ? "these places" : "everything"} in your calendar, kept up to date: ` +
-    `<a href="${esc(feed)}">Apple Calendar</a> or <button type="button" class="link" id="copy-feed" data-url="${esc(feed.replace(/^webcal:/, "https:"))}">copy the link for Google Calendar</button>.`;
+    `<a href="https://calendar.google.com/calendar/render?cid=${encodeURIComponent(feed)}" target="_blank" rel="noopener">Google Calendar</a>, ` +
+    `<a href="${esc(feed)}">Apple Calendar</a>, or <button type="button" class="link" id="copy-feed" data-url="${esc(feed.replace(/^webcal:/, "https:"))}">copy the link</button>.`;
   document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
   const stars = state.events.filter((e) => state.starred.has(e.id)).length;
   $("#starred-n").textContent = stars ? ` ${stars}` : "";
@@ -559,7 +576,7 @@ document.addEventListener("click", async (ev) => {
   if (!b) return;
   try {
     await navigator.clipboard.writeText(b.dataset.url);
-    toast("Link copied. In Google Calendar: Other calendars, From URL.");
+    toast("Link copied. Paste it wherever your calendar app subscribes to a URL.");
   } catch {
     prompt("Copy this link:", b.dataset.url);
   }
