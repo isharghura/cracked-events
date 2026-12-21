@@ -29,7 +29,7 @@ const state = {
   cities: [],
   events: [],
   picks: loadPicks() ?? [],
-  kind: localStorage.getItem("kind") || "all", // all | hackathon | event | starred
+  kind: localStorage.getItem("kind") || "all", // all | hackathon | event | starred | hidden
   starred: new Set(JSON.parse(localStorage.getItem("starred") || "[]")),
   hidden: new Set(JSON.parse(localStorage.getItem("hidden") || "[]")),
 };
@@ -52,7 +52,7 @@ const firstVisit = localStorage.getItem("picks") == null;
 
 function save() {
   localStorage.setItem("picks", JSON.stringify(state.picks));
-  localStorage.setItem("kind", state.kind);
+  if (state.kind !== "hidden") localStorage.setItem("kind", state.kind); // the hidden list is a detour, not a tab to come back to
   localStorage.setItem("starred", JSON.stringify([...state.starred]));
   localStorage.setItem("hidden", JSON.stringify([...state.hidden]));
 }
@@ -84,12 +84,14 @@ function matches(e, p) {
   return e.continent === p.code;
 }
 
-const ofKind = (e) => state.kind === "all" || state.kind === "starred" || e.kind === state.kind;
+const ofKind = (e) => ["all", "starred", "hidden"].includes(state.kind) || e.kind === state.kind;
 const count = (p) => state.events.filter((e) => ofKind(e) && matches(e, p)).length;
 
-// Starred shows everything you starred, wherever it is. Otherwise: your places, minus what you hid.
+// Starred shows everything you starred, wherever it is; the hidden list, everything you hid.
+// Otherwise: your places, minus what you hid.
 function visible() {
   if (state.kind === "starred") return state.events.filter((e) => state.starred.has(e.id));
+  if (state.kind === "hidden") return state.events.filter((e) => state.hidden.has(e.id));
   return state.events.filter(
     (e) => ofKind(e) && !state.hidden.has(e.id) && (!state.picks.length || state.picks.some((p) => matches(e, p))),
   );
@@ -310,6 +312,7 @@ const ICONS = {
   cal: svg('<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>'),
   star: svg(STAR),
   starOn: svg(STAR, "currentColor"),
+  show: svg('<path d="M2 12c1-2.5 5-7 10-7s9 4.5 10 7c-1 2.5-5 7-10 7s-9-4.5-10-7z"/><circle cx="12" cy="12" r="3"/>'),
   hide: svg('<path d="M3 3l18 18"/><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.6 6.6C4.3 8 2.7 10.2 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
 };
 
@@ -418,7 +421,11 @@ function card(e) {
   const actions = `<div class="actions">
       <button type="button" data-act="star" data-id="${esc(e.id)}" aria-pressed="${starred}">${ICONS[starred ? "starOn" : "star"]}${starred ? "Starred" : "Star"}</button>
       <a href="${esc(googleCalendarLink(e))}" target="_blank" rel="noopener">${ICONS.cal}Google Calendar</a>
-      <button type="button" data-act="hide" data-id="${esc(e.id)}">${ICONS.hide}Hide</button>
+      ${
+        state.hidden.has(e.id)
+          ? `<button type="button" data-act="unhide" data-id="${esc(e.id)}">${ICONS.show}Unhide</button>`
+          : `<button type="button" data-act="hide" data-id="${esc(e.id)}">${ICONS.hide}Hide</button>`
+      }
     </div>`;
   return `<article class="card ${hack ? "hackathon" : "event"}">
     ${thumb(e)}
@@ -439,7 +446,7 @@ function card(e) {
 const QUIET = 10;
 function nearbySuggestions() {
   const near = state.picks.filter((p) => p.t === "near");
-  if (!near.length || visible().length >= QUIET) return [];
+  if (!near.length || ["starred", "hidden"].includes(state.kind) || visible().length >= QUIET) return [];
   const taken = (c) => state.picks.some((p) => p.t === "near" && km(p.lat, p.lng, c.lat, c.lng) < 30);
   return state.cities
     .filter((c) => !taken(c))
@@ -476,8 +483,8 @@ function renderPicks() {
   const stars = state.events.filter((e) => state.starred.has(e.id)).length;
   $("#starred-n").textContent = stars ? ` ${stars}` : "";
   const hidden = state.events.filter((e) => state.hidden.has(e.id)).length;
-  $("#hidden-note").hidden = !hidden;
-  $("#hidden-note").innerHTML = hidden ? `${hidden} hidden ${hidden === 1 ? "event" : "events"}. <button type="button" class="link" id="unhide">Show them again</button>` : "";
+  $("#hidden-note").hidden = !hidden || state.kind === "hidden";
+  $("#hidden-note").innerHTML = hidden ? `${hidden} hidden ${hidden === 1 ? "event" : "events"}. <button type="button" class="link" id="see-hidden">See them</button>` : "";
 }
 
 // "Happening now", "This week", "Next week", "Later in January", then months.
@@ -502,6 +509,11 @@ let shown = PAGE;
 function renderList() {
   const all = visible();
   const list = all.slice(0, shown);
+  const top =
+    state.kind === "hidden"
+      ? `<p class="hidden-head"><span>Hidden events. Unhide one to put it back in your list.</span>` +
+        `<span class="links"><button type="button" class="link" id="unhide-all">Unhide all</button><button type="button" class="link" id="leave-hidden">Back to your events</button></span></p>`
+      : "";
   if (!list.length) {
     $("#list").innerHTML =
       state.kind === "starred"
@@ -511,7 +523,7 @@ function renderList() {
   }
   const now = new Date();
   let last = "";
-  const html = [];
+  const html = [top];
   for (const e of list) {
     const h = heading(e, now);
     if (h !== last) html.push(`<h3 class="month">${h}</h3>`), (last = h);
@@ -582,6 +594,9 @@ $("#list").addEventListener("click", (ev) => {
   } else if (b.dataset.act === "hide") {
     state.hidden.add(id);
     toast(`Hidden. <button type="button" class="link" data-undo="${esc(id)}">Undo</button>`);
+  } else if (b.dataset.act === "unhide") {
+    state.hidden.delete(id);
+    if (!visible().length) leaveHidden(); // that was the last one (the set also keeps ids of past events)
   }
   save();
   render();
@@ -596,9 +611,23 @@ $("#toast").addEventListener("click", (ev) => {
   render();
 });
 
+// The hidden list opens from the note under your events and returns to the tab you were on.
+let kindBeforeHidden = "all";
+function leaveHidden() {
+  if (state.kind === "hidden") state.kind = kindBeforeHidden;
+}
+
 document.addEventListener("click", (ev) => {
-  if (!ev.target.closest("#unhide")) return;
-  state.hidden.clear();
+  if (ev.target.closest("#see-hidden")) {
+    kindBeforeHidden = state.kind;
+    state.kind = "hidden";
+    window.scrollTo(0, 0);
+  } else if (ev.target.closest("#unhide-all")) {
+    state.hidden.clear();
+    leaveHidden();
+  } else if (ev.target.closest("#leave-hidden")) {
+    leaveHidden();
+  } else return;
   save();
   render();
 });
