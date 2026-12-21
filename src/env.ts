@@ -26,6 +26,7 @@ export type EventRow = {
   image_url: string | null;
   host_image: string | null;
   banner_url: string | null;
+  first_seen?: string | null;
   description: string | null;
 };
 

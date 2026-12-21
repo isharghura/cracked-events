@@ -30,12 +30,16 @@
       <button type="button" data-kind="all" class="on">All</button>
       <button type="button" data-kind="hackathon">Hackathons</button>
       <button type="button" data-kind="event">Events</button>
+      <button type="button" data-kind="starred">Starred<span id="starred-n"></span></button>
     </div>
   </section>
 
   <main id="list" aria-live="polite">
     <p class="empty">Loading events…</p>
   </main>
+
+  <p id="hidden-note" class="hidden-note" hidden></p>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <footer>
     <p id="updated"></p>

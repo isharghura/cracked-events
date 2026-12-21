@@ -29,8 +29,17 @@ const state = {
   cities: [],
   events: [],
   picks: loadPicks() ?? [],
-  kind: localStorage.getItem("kind") || "all",
+  kind: localStorage.getItem("kind") || "all", // all | hackathon | event | starred
+  starred: new Set(JSON.parse(localStorage.getItem("starred") || "[]")),
+  hidden: new Set(JSON.parse(localStorage.getItem("hidden") || "[]")),
 };
+
+// "New" means first seen after your previous visit. The baseline holds for the whole tab session,
+// so reloading doesn't clear the markers.
+if (sessionStorage.getItem("baseline") == null) sessionStorage.setItem("baseline", localStorage.getItem("lastVisit") || "");
+const baseline = sessionStorage.getItem("baseline");
+localStorage.setItem("lastVisit", new Date().toISOString());
+const isNew = (e) => !!baseline && !!e.firstSeen && e.firstSeen > baseline;
 
 function loadPicks() {
   try {
@@ -44,6 +53,8 @@ const firstVisit = localStorage.getItem("picks") == null;
 function save() {
   localStorage.setItem("picks", JSON.stringify(state.picks));
   localStorage.setItem("kind", state.kind);
+  localStorage.setItem("starred", JSON.stringify([...state.starred]));
+  localStorage.setItem("hidden", JSON.stringify([...state.hidden]));
 }
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -72,11 +83,15 @@ function matches(e, p) {
   return e.continent === p.code;
 }
 
-const ofKind = (e) => state.kind === "all" || e.kind === state.kind;
+const ofKind = (e) => state.kind === "all" || state.kind === "starred" || e.kind === state.kind;
 const count = (p) => state.events.filter((e) => ofKind(e) && matches(e, p)).length;
 
+// Starred shows everything you starred, wherever it is. Otherwise: your places, minus what you hid.
 function visible() {
-  return state.events.filter((e) => ofKind(e) && (!state.picks.length || state.picks.some((p) => matches(e, p))));
+  if (state.kind === "starred") return state.events.filter((e) => state.starred.has(e.id));
+  return state.events.filter(
+    (e) => ofKind(e) && !state.hidden.has(e.id) && (!state.picks.length || state.picks.some((p) => matches(e, p))),
+  );
 }
 
 function addPick(p) {
@@ -185,6 +200,15 @@ function closeSearch() {
 
 // ---------- Cards
 
+const svg = (d, fill = "none") =>
+  `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="${fill}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const STAR = '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>';
+const ICONS = {
+  star: svg(STAR),
+  starOn: svg(STAR, "currentColor"),
+  hide: svg('<path d="M3 3l18 18"/><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 9 4.5 10 7a13 13 0 0 1-3 4.2M6.6 6.6C4.3 8 2.7 10.2 2 12c1 2.5 5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
+};
+
 function tzFor(e) {
   if (e.tz) return e.tz;
   const near = state.cities.find((c) => km(e.lat, e.lng, c.lat, c.lng) < 400);
@@ -199,6 +223,7 @@ function fmt(iso, tz, opts) {
 
 function placeLine(e) {
   let place = (e.where || "").replace(/,\s*(CA|US|USA|GB|UK)\s*$/i, "").replace(/\s+,/g, ",").replace(/[.\s]+$/, "");
+  if (place && place === place.toLowerCase()) place = place.replace(/\b\p{L}/gu, (c) => c.toUpperCase()); // "nigeria"
   if (e.region && ["US", "CA"].includes(e.country)) place = place.replace(/,\s*[A-Z]{2}$/, `, ${e.region}`); // "Austin, TX"
   const low = place.toLowerCase();
   const cn = e.country ? countryName(e.country) : "";
@@ -270,14 +295,20 @@ function card(e) {
   // a dot between plain-text details, none after the tag
   const extraHtml = extras.map((x, i) => (i > 0 && !extras[i - 1].includes('class="kind"') ? `<span aria-hidden="true">·</span>${x}` : x)).join("");
   const also = e.links.length > 1 ? `<div class="sources">Also on ${e.links.slice(1).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${SOURCES[l.source]}</a>`).join(", ")}</div>` : "";
+  const starred = state.starred.has(e.id);
+  const actions = `<div class="actions">
+      <button type="button" data-act="star" data-id="${esc(e.id)}" aria-pressed="${starred}">${ICONS[starred ? "starOn" : "star"]}${starred ? "Starred" : "Star"}</button>
+      <button type="button" data-act="hide" data-id="${esc(e.id)}">${ICONS.hide}Hide</button>
+    </div>`;
   return `<article class="card ${hack ? "hackathon" : "event"}">
     ${thumb(e)}
     <div class="body">
-      <p class="name"><a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a></p>
+      <p class="name">${isNew(e) ? `<span class="new">New</span>` : ""}<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a></p>
       <p class="meta">${esc(whenLine(e))}</p>
       <p class="meta">${esc(placeLine(e))}${far ? ` · ${esc(far)}` : ""} · ${SOURCES[e.links[0].source]}</p>
       ${extraHtml ? `<p class="extra">${extraHtml}</p>` : ""}
       ${also}
+      ${actions}
     </div>
   </article>`;
 }
@@ -292,6 +323,11 @@ function renderPicks() {
     : `<p class="hint">Showing everywhere. Add the places you'd go to.</p>`;
   $("#clear").hidden = !state.picks.length;
   document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("on", b.dataset.kind === state.kind));
+  const stars = state.events.filter((e) => state.starred.has(e.id)).length;
+  $("#starred-n").textContent = stars ? ` ${stars}` : "";
+  const hidden = state.events.filter((e) => state.hidden.has(e.id)).length;
+  $("#hidden-note").hidden = !hidden;
+  $("#hidden-note").innerHTML = hidden ? `${hidden} hidden ${hidden === 1 ? "event" : "events"}. <button type="button" class="link" id="unhide">Show them again</button>` : "";
 }
 
 // "Happening now", "This week", "Next week", "Later in January", then months.
@@ -312,7 +348,10 @@ function heading(e, now) {
 function renderList() {
   const list = visible();
   if (!list.length) {
-    $("#list").innerHTML = `<p class="empty">Nothing coming up there yet. Try a bigger area, like the state or country.</p>`;
+    $("#list").innerHTML =
+      state.kind === "starred"
+        ? `<p class="empty">Nothing starred yet. Star events you're thinking about and they'll wait here.</p>`
+        : `<p class="empty">Nothing coming up there yet. Try a bigger area, like the state or country.</p>`;
     return;
   }
   const now = new Date();
@@ -365,6 +404,45 @@ document.addEventListener(
   true,
 );
 
+let toastTimer;
+function toast(html) {
+  const t = $("#toast");
+  t.innerHTML = html;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 5000);
+}
+
+$("#list").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-act]");
+  if (!b) return;
+  const id = b.dataset.id;
+  if (b.dataset.act === "star") {
+    state.starred.has(id) ? state.starred.delete(id) : state.starred.add(id);
+  } else if (b.dataset.act === "hide") {
+    state.hidden.add(id);
+    toast(`Hidden. <button type="button" class="link" data-undo="${esc(id)}">Undo</button>`);
+  }
+  save();
+  render();
+});
+
+$("#toast").addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-undo]");
+  if (!b) return;
+  state.hidden.delete(b.dataset.undo);
+  $("#toast").hidden = true;
+  save();
+  render();
+});
+
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest("#unhide")) return;
+  state.hidden.clear();
+  save();
+  render();
+});
+
 $("#q").addEventListener("input", onType);
 $("#q").addEventListener("focus", renderSuggestions);
 $("#q").addEventListener("keydown", (ev) => {
@@ -388,7 +466,9 @@ try {
   }
   if (d.updated) {
     const mins = Math.round((Date.now() - Date.parse(d.updated)) / 60000);
-    $("#updated").textContent = `${d.events.length} upcoming events. Updated ${mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago.`;
+    const fresh = d.events.filter(isNew).length;
+    $("#updated").textContent =
+      `${d.events.length} upcoming events` + (fresh ? `, ${fresh} new since your last visit` : "") + `. Updated ${mins < 60 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago.`;
   }
   render();
 } catch {
