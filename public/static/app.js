@@ -71,6 +71,7 @@ function km(aLat, aLng, bLat, bLng) {
 const keyOf = (p) => `${p.t}:${p.t === "near" ? `${p.lat.toFixed(2)},${p.lng.toFixed(2)}` : p.t === "region" ? `${p.name}|${p.country}` : p.code}`;
 
 function labelOf(p) {
+  if (p.t === "near" && p.name === "you") return "Near you";
   if (p.t === "near" || p.t === "region") return p.name;
   if (p.t === "country") return countryName(p.code);
   return CONTINENTS[p.code];
@@ -152,6 +153,56 @@ async function share() {
   }
 }
 
+// ---------- Near me
+// First visit: start near the visitor, going by Cloudflare's city-level guess from their connection
+// (no permission prompt). "Use my exact location" asks the browser instead, for when the guess is off.
+
+const NEAR_KM = 100;
+
+function nearPick(lat, lng, fallbackName) {
+  const hub = state.cities.find((c) => km(lat, lng, c.lat, c.lng) <= c.km);
+  return { t: "near", name: hub?.name ?? fallbackName, lat, lng, km: NEAR_KM, auto: true };
+}
+
+function useNear(pick) {
+  state.picks = [...state.picks.filter((p) => !p.auto), pick];
+  save();
+  render();
+}
+
+async function guessLocation() {
+  try {
+    const d = await (await fetch("/api/whereami")).json();
+    if (!d.found) return false;
+    const pick = nearPick(d.lat, d.lng, d.city || "you");
+    useNear(pick);
+    toast(`Showing events within ${NEAR_KM} km of ${esc(pick.name)}, going by your connection. <button type="button" class="link" data-exact>Use my exact location</button>`, 9000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function exactLocation() {
+  if (!navigator.geolocation) return toast("This browser can't share its location. Search for your city instead.");
+  toast("Finding you…");
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const pick = nearPick(pos.coords.latitude, pos.coords.longitude, "you");
+      useNear(pick);
+      toast(`Showing events within ${NEAR_KM} km of ${esc(pick.name)}.`);
+    },
+    () => toast("Couldn't get your location. Search for your city instead."),
+    { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 },
+  );
+}
+
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest("[data-exact]")) return;
+  closeSearch();
+  exactLocation();
+});
+
 // ---------- Search
 
 let searchSeq = 0;
@@ -205,6 +256,7 @@ function renderSuggestions() {
   items = items.filter((s) => !picked.has(keyOf(s.pick)) && !seen.has(keyOf(s.pick)) && seen.add(keyOf(s.pick))).slice(0, 10);
   $("#suggest").hidden = false;
   $("#suggest").innerHTML =
+    (!q ? `<li><button type="button" data-exact><span><b>Use my exact location</b><small>Events within ${NEAR_KM} km of you</small></span></button></li>` : "") +
     (title ? `<li class="s-title">${title}</li>` : "") +
     (items.length
       ? items
@@ -373,7 +425,7 @@ function renderPicks() {
     ? state.picks
         .map((p, i) => `<button type="button" class="chip on" data-i="${i}" aria-label="Remove ${esc(labelOf(p))}">${esc(labelOf(p))}<span class="n">${count(p)}</span><span class="x" aria-hidden="true">×</span></button>`)
         .join("")
-    : `<p class="hint">Showing everywhere. Add the places you'd go to.</p>`;
+    : `<p class="hint">Showing everywhere. <button type="button" class="link" data-exact>Show what's near me</button></p>`;
   $("#clear").hidden = !state.picks.length;
   $("#share").hidden = !state.picks.length;
   const feed = `${SITE.replace(/^https?:/, "webcal:")}/api/calendar.ics?${placesQuery(state.picks, state.kind)}`;
@@ -463,12 +515,12 @@ document.addEventListener(
 );
 
 let toastTimer;
-function toast(html) {
+function toast(html, ms = 5000) {
   const t = $("#toast");
   t.innerHTML = html;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 5000);
+  toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 
 $("#list").addEventListener("click", (ev) => {
@@ -551,6 +603,11 @@ try {
     const old = JSON.parse(localStorage.getItem("cities") || "[]");
     state.picks = d.cities.filter((c) => old.includes(c.id)).map(cityPick);
     save();
+  }
+  // Once, for anyone with no places yet (new visitors, and anyone who saw "everywhere" before this).
+  if (!state.picks.length && !shared.length && !localStorage.getItem("located")) {
+    localStorage.setItem("located", "1");
+    await guessLocation(); // before the first render, so the list doesn't flash "everywhere" first
   }
   if (d.updated) {
     const mins = Math.round((Date.now() - Date.parse(d.updated)) / 60000);
