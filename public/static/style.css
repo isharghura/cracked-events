@@ -41,6 +41,8 @@ a { color: inherit; }
 
 header { padding: 24px 0 4px; }
 h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
+.wordmark { line-height: 0; }
+.wordmark img { margin-left: -2px; } /* the file has a little space around the mark; this lines it up with the text below */
 .tag-line { margin: 4px 0 0; color: var(--dim); font-size: 15px; }
 
 /* ---------- Controls */
