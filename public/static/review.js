@@ -31,7 +31,7 @@ async function load() {
         (s) => `<article class="card review ${s.status}">
           <div class="body">
             <p class="name"><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.name)}</a></p>
-            <p class="meta">${esc(s.kind === "hackathon" ? "Hackathon" : "Tech event")} · ${esc(when(s))}</p>
+            <p class="meta">${esc(s.kind === "hackathon" ? "Hackathon" : "Tech event")}, ${esc(when(s))}</p>
             <p class="meta">${esc([s.venue, s.city].filter(Boolean).join(", "))} → placed in ${esc([s.region, s.country].filter(Boolean).join(", "))}</p>
             <p class="meta">${esc(s.url)}</p>
             ${s.note ? `<p class="meta">“${esc(s.note)}”</p>` : ""}

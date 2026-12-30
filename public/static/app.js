@@ -414,8 +414,8 @@ function card(e) {
   const perkList = e.perks.map((p) => `<span>${esc(p)}</span>`);
   // Hackathons lead with what's at stake; events with who's running them.
   const extras = (hack ? [`<span class="kind">Hackathon</span>`, prize, people, ...perkList, host] : [host, people, ...perkList]).filter(Boolean);
-  // a dot between plain-text details, none after the tag
-  const extraHtml = extras.map((x, i) => (i > 0 && !extras[i - 1].includes('class="kind"') ? `<span aria-hidden="true">·</span>${x}` : x)).join("");
+  // a comma after each plain-text detail but the last, none after the tag
+  const extraHtml = extras.map((x, i) => (i < extras.length - 1 && !x.includes('class="kind"') ? x.replace(/<\/span>$/, ",</span>") : x)).join("");
   const also = e.links.length > 1 ? `<div class="sources">Also on ${e.links.slice(1).map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${SOURCES[l.source]}</a>`).join(", ")}</div>` : "";
   const starred = state.starred.has(e.id);
   const actions = `<div class="actions">
@@ -432,7 +432,7 @@ function card(e) {
     <div class="body">
       <p class="name">${isNew(e) ? `<span class="new">New</span>` : ""}<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.name)}</a></p>
       <p class="meta">${esc(whenLine(e))}</p>
-      <p class="meta">${esc(placeLine(e))}${far ? ` · ${esc(far)}` : ""} · ${SOURCES[e.links[0].source]}</p>
+      <p class="meta">${esc(placeLine(e))}${far ? `, ${esc(far)}` : ""}, on ${SOURCES[e.links[0].source]}</p>
       ${extraHtml ? `<p class="extra">${extraHtml}</p>` : ""}
       ${also}
       ${actions}
