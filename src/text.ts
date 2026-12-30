@@ -41,7 +41,7 @@ const NOT_TECH = /\b(real estate|property|mortgage|personal brand\w*|career rese
 const CLEARLY_TECH = /\b(hack\w*|ai|llms?|developers?|engineer\w*|cod(e|ing)|software|robot\w*|hardware|open[- ]source|python|rust|typescript)\b/i;
 
 export function looksTech(...texts: (string | null | undefined)[]): boolean {
-  const all = texts.filter(Boolean).join(" · ");
+  const all = texts.filter(Boolean).join(" | ");
   if (NOT_TECH.test(all) && !CLEARLY_TECH.test(all)) return false;
   return TECH.test(all);
 }
